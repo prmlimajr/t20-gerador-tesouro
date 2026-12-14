@@ -27,7 +27,7 @@ jobs:
           mv module.tmp.json module.json
 
       - name: Empacotar
-        run: zip -r module.zip module.json scripts styles data assets
+        run: zip -r module.zip module.json scripts styles data assets fonts
 
       - name: Anexar arquivos ao release
         uses: softprops/action-gh-release@v2

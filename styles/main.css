@@ -2,6 +2,13 @@
 /*  Tela do tesouro                             */
 /* ============================================ */
 
+/* fonte Tormenta20 nos títulos (nome próprio para não depender da declaração do sistema) */
+@font-face {
+  font-family: "T20T Tormenta";
+  src: url("../fonts/Tormenta20.ttf") format("truetype"), local("Tormenta20"), local("Tormenta 20");
+  font-display: swap;
+}
+
 .t20t-tela {
   --t20t-fundo: #15110c;
   --t20t-bloco: #1d1812;
@@ -13,6 +20,7 @@
   --t20t-texto: #f1e8d6;
   --t20t-suave: rgba(241, 232, 214, 0.62);
   --t20t-serif: "Cormorant Garamond", "Cormorant", "Amiri", Georgia, "Times New Roman", serif;
+  --t20t-titulo: "T20T Tormenta", "Tormenta20", var(--t20t-serif);
   --t20t-sans: "Inter", var(--font-primary, "Signika"), "Helvetica Neue", Arial, sans-serif;
 
   position: fixed;
@@ -206,7 +214,7 @@
   position: relative;
   z-index: 3;
   margin-top: 18px;
-  font-family: var(--t20t-serif);
+  font-family: var(--t20t-titulo);
   font-size: 64px;
   font-weight: 600;
   letter-spacing: 3px;
@@ -346,7 +354,7 @@
 .t20t-titulo {
   margin: 14px 0 12px;
   border: none;
-  font-family: var(--t20t-serif);
+  font-family: var(--t20t-titulo);
   font-size: clamp(40px, 5.2vw, 62px);
   font-weight: 500;
   line-height: 1.05;
@@ -403,7 +411,7 @@
 .t20t-detalhes-cab h3 {
   margin: 0;
   border: none;
-  font-family: var(--t20t-serif);
+  font-family: var(--t20t-titulo);
   font-weight: 500;
   color: #f4ead6;
 }
