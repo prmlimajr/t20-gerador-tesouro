@@ -13,7 +13,7 @@
   "download": "https://github.com/prmlimajr/t20-gerador-tesouro/releases/download/1.0.1/module.zip",
   "compatibility": {
     "minimum": "12",
-    "verified": "13"
+    "verified": "14.369"
   },
   "relationships": {
     "systems": [

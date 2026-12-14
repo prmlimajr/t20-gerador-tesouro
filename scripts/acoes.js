@@ -11,9 +11,11 @@ import {
   converterTCemTP,
   converterTPemTO,
   gerarTesouro,
+  logDosBlocos,
   ndParaNumero,
   numeroParaND,
   regenerar,
+  rolarBloco,
   somarTibares,
   tabelas
 } from "./gerador.js";
@@ -79,14 +81,18 @@ export function receberSocket(msg) {
   processar(msg);
 }
 
-function processar({ acao, id, userId, entrada, quer }) {
+function processar({ acao, id, userId, entrada, quer, bloco }) {
   if (!id || estadoAtual()?.id !== id) return;
   if (acao === "abrir") return abrirBau(userId);
   if (acao === "pedido") return alternarPedido(entrada, userId, Boolean(quer));
+  if (acao === "rerrolar") return rerrolarBloco(bloco, userId);
 }
 
 /** O jogador sorteado clicou no baú. */
 export const pedirAbertura = () => pedirAoMestre("abrir", { id: estadoAtual().id });
+
+/** O jogador liberado pelo mestre rerrola uma rolagem da tabela. */
+export const pedirRerrolagem = (bloco) => pedirAoMestre("rerrolar", { id: estadoAtual().id, bloco });
 
 /** O jogador indica que quer (ou desiste de) um item. */
 export const pedirItem = (entrada, quer) => pedirAoMestre("pedido", { id: estadoAtual().id, entrada, quer });
@@ -152,12 +158,59 @@ export const resortearAbridor = () =>
     e.abridorNome = u.name;
   });
 
+/* -------------------------------------------- */
+/*  Rerrolar uma rolagem da tabela              */
+/* -------------------------------------------- */
+
+/** Mestre: libera uma rolagem (Dinheiro ou Itens) para um jogador rolar de novo. */
+export const liberarRerrolagem = (blocoId, userId) =>
+  alterar((e) => {
+    if (e.distribuido || e.fase === "fechado" || !e.blocos?.some((b) => b.id === blocoId) || !game.users.get(userId)) return false;
+    e.rerrolagens ??= {};
+    e.rerrolagens[blocoId] = userId;
+  });
+
+export const cancelarRerrolagem = (blocoId) =>
+  alterar((e) => {
+    if (!e.rerrolagens?.[blocoId]) return false;
+    delete e.rerrolagens[blocoId];
+  });
+
+/**
+ * Rola de novo só uma rolagem da tabela: tira as moedas e as entradas que ela tinha gerado
+ * e põe as da nova rolagem. A liberação vale uma vez.
+ */
+export const rerrolarBloco = (blocoId, userId) =>
+  alterar(async (e) => {
+    const i = e.blocos?.findIndex((b) => b.id === blocoId) ?? -1;
+    if (i < 0 || e.distribuido || e.fase === "fechado") return false;
+    const u = game.users.get(userId);
+    if (!u || e.rerrolagens?.[blocoId] !== userId) return false;
+    await carregarTabelas();
+    const antigo = e.blocos[i];
+
+    // desfaz a rolagem antiga
+    for (const k of ["tc", "tp", "to"]) e.moedas[k] = Math.max(0, (Number(e.moedas[k]) || 0) - (Number(antigo.moedas?.[k]) || 0));
+    const posicao = e.entradas.findIndex((x) => x.bloco === blocoId);
+    for (const x of e.entradas) if (x.bloco === blocoId) delete e.pedidos?.[x.id];
+    e.entradas = e.entradas.filter((x) => x.bloco !== blocoId);
+
+    // rola de novo, no mesmo lugar
+    const novo = rolarBloco({ nd: e.nd, tipo: antigo.tipo, metade: e.tipo === "metade", rodada: antigo.rodada, id: blocoId });
+    novo.log.push(`  (rerrolado por ${u.name})`);
+    for (const k of ["tc", "tp", "to"]) e.moedas[k] += novo.moedas[k];
+    e.entradas.splice(posicao >= 0 ? posicao : e.entradas.length, 0, ...novo.entradas);
+    e.blocos[i] = { id: blocoId, tipo: novo.tipo, rodada: novo.rodada, moedas: novo.moedas, log: novo.log };
+    e.log = logDosBlocos(e.blocos);
+    delete e.rerrolagens[blocoId];
+  });
+
 /** Registra (ou retira) o interesse de um jogador num item. */
 export const alternarPedido = (entradaId, userId, quer) =>
   alterar((e) => {
     if (e.distribuido || e.fase === "fechado" || !game.users.get(userId)) return false;
     const ent = e.entradas.find((x) => x.id === entradaId);
-    if (!ent || ent.categoria === "escolha" || ent.categoria === "riqueza") return false;
+    if (!ent || ent.categoria === "escolha") return false;
     e.pedidos ??= {};
     const lista = new Set(e.pedidos[entradaId] ?? []);
     if (quer) lista.add(userId);
@@ -524,17 +577,6 @@ function candidatos() {
   return pjs.length ? pjs : game.actors.filter((a) => a.hasPlayerOwner);
 }
 
-/** Divide as moedas igualmente; o que não divide é trocado por moedas menores. */
-function dividirMoedas(moedas, n) {
-  let { tc, tp, to } = moedas;
-  const cada = { to: Math.floor(to / n), tp: 0, tc: 0 };
-  tp += (to - cada.to * n) * 10;
-  cada.tp = Math.floor(tp / n);
-  tc += (tp - cada.tp * n) * 10;
-  cada.tc = Math.floor(tc / n);
-  return { cada, sobraTC: Math.round(tc - cada.tc * n) };
-}
-
 const textoMoedas = (m) =>
   [m.to && `${m.to.toLocaleString("pt-BR")} TO`, m.tp && `${m.tp.toLocaleString("pt-BR")} T$`, m.tc && `${m.tc.toLocaleString("pt-BR")} TC`]
     .filter(Boolean)
@@ -640,10 +682,139 @@ export async function abrirDistribuicao() {
     ]
   });
   if (!r || typeof r !== "object") return;
-  return executarDistribuicao(estado, r);
+
+  // Moedas: confirma a divisão (igual por padrão; o mestre pode ajustar)
+  let divisao = {};
+  if (temMoedas && r.moedas.length) {
+    divisao = await confirmarDivisao(estado.moedas, r.moedas.map((id) => game.actors.get(id)).filter(Boolean));
+    if (!divisao) return;
+  }
+  return executarDistribuicao(estado, { ...r, divisao });
 }
 
-async function executarDistribuicao(estado, { moedas: idsMoedas, itens }) {
+/** Valor das moedas em TC (1 TO = 10 T$ = 100 TC). */
+const emTC = (m) => Math.round((Number(m.to) || 0) * 100 + (Number(m.tp) || 0) * 10 + (Number(m.tc) || 0));
+const fmtTS = (tc) => (tc / 10).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+
+/**
+ * Modal de confirmação da divisão das moedas: começa dividido igualmente entre os personagens
+ * escolhidos; o mestre pode mudar as quantidades de cada um. Só confirma quando a soma bate com o total.
+ * @returns {Promise<Object<string,{to:number,tp:number,tc:number}>|null>} actorId → moedas (null: cancelado)
+ */
+async function confirmarDivisao(moedas, atores) {
+  if (!atores.length) return {};
+  const total = emTC(moedas);
+  // divisão igual em números inteiros (soma sempre igual ao total); o que não divide desce
+  // para a moeda menor, e os TC que sobram vão um para cada, a partir do primeiro
+  const igual = () => {
+    const n = atores.length;
+    let to = Math.floor(Number(moedas.to) || 0);
+    let tp = Math.floor((total - to * 100) / 10);
+    let tc = total - to * 100 - tp * 10;
+    const cto = Math.floor(to / n);
+    tp += (to - cto * n) * 10;
+    const ctp = Math.floor(tp / n);
+    tc += (tp - ctp * n) * 10;
+    const ctc = Math.floor(tc / n);
+    const sobra = tc - ctc * n;
+    return atores.map((a, i) => ({ to: cto, tp: ctp, tc: ctc + (i < sobra ? 1 : 0) }));
+  };
+  const COLUNAS = [
+    ["to", "TO"],
+    ["tp", "T$"],
+    ["tc", "TC"]
+  ];
+  const linhas = igual()
+    .map(
+      (m, i) => `<tr data-ator="${atores[i].id}">
+        <td class="t20t-div-nome">${esc(atores[i].name)}</td>
+        ${COLUNAS.map(([k, r]) => `<td><input type="number" min="0" step="1" name="${k}-${atores[i].id}" value="${m[k]}" aria-label="${r} de ${esc(atores[i].name)}"></td>`).join("")}
+        <td class="t20t-div-valor"></td>
+      </tr>`
+    )
+    .join("");
+  const content = `
+    <div class="t20t-divisao">
+      <p>Total a dividir: <strong>${textoMoedas(moedas)}</strong> (T$ ${fmtTS(total)}).
+        Por padrão, dividido igualmente; ajuste se o grupo combinar outra divisão.</p>
+      <table class="t20t-div-tabela">
+        <thead><tr><th>Personagem</th>${COLUNAS.map(([, r]) => `<th>${r}</th>`).join("")}<th>Valor</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+      <div class="t20t-div-rodape">
+        <button type="button" class="t20t-div-igual"><i class="fa-solid fa-scale-balanced"></i> Dividir igualmente</button>
+        <span class="t20t-div-status"></span>
+      </div>
+    </div>`;
+
+  const ler = (root) =>
+    Object.fromEntries(
+      atores.map((a) => [
+        a.id,
+        Object.fromEntries(COLUNAS.map(([k]) => [k, Math.max(0, Math.floor(Number(root.querySelector(`[name="${k}-${a.id}"]`)?.value) || 0))]))
+      ])
+    );
+
+  const aoRenderizar = (ev, x) => {
+    const root = x?.element ?? x?.[0] ?? x;
+    if (!(root instanceof HTMLElement)) return;
+    const ok = root.querySelector('[data-action="ok"]');
+    const status = root.querySelector(".t20t-div-status");
+    const conferir = () => {
+      const div = ler(root);
+      let soma = 0;
+      for (const a of atores) {
+        const v = emTC(div[a.id]);
+        soma += v;
+        const celula = root.querySelector(`tr[data-ator="${a.id}"] .t20t-div-valor`);
+        if (celula) celula.textContent = `T$ ${fmtTS(v)}`;
+      }
+      const resto = total - soma;
+      status.classList.toggle("ok", resto === 0);
+      status.classList.toggle("erro", resto !== 0);
+      status.innerHTML =
+        resto === 0
+          ? `<i class="fa-solid fa-check"></i> Divisão fecha com o total`
+          : resto > 0
+            ? `<i class="fa-solid fa-triangle-exclamation"></i> Faltam T$ ${fmtTS(resto)} para distribuir`
+            : `<i class="fa-solid fa-triangle-exclamation"></i> Passou T$ ${fmtTS(-resto)} do total`;
+      if (ok) ok.disabled = resto !== 0;
+    };
+    root.querySelectorAll(".t20t-div-tabela input").forEach((inp) => inp.addEventListener("input", conferir));
+    root.querySelector(".t20t-div-igual")?.addEventListener("click", () => {
+      igual().forEach((m, i) => COLUNAS.forEach(([k]) => (root.querySelector(`[name="${k}-${atores[i].id}"]`).value = m[k])));
+      conferir();
+    });
+    conferir();
+  };
+
+  const r = await DialogV2().wait({
+    window: { title: "Confirmar divisão das moedas", icon: "fa-solid fa-coins" },
+    position: { width: 560 },
+    content,
+    rejectClose: false,
+    render: aoRenderizar,
+    buttons: [
+      {
+        action: "ok",
+        label: "Confirmar divisão",
+        icon: "fa-solid fa-check",
+        default: true,
+        callback: (ev, b) => ler(b.form)
+      },
+      { action: "cancelar", label: "Cancelar", icon: "fa-solid fa-xmark" }
+    ]
+  });
+  if (!r || typeof r !== "object") return null;
+  const soma = Object.values(r).reduce((s, m) => s + emTC(m), 0);
+  if (soma !== total) {
+    ui.notifications.warn(`A divisão não fecha com o total (diferença de T$ ${fmtTS(total - soma)}). Nada foi distribuído.`);
+    return null;
+  }
+  return r;
+}
+
+async function executarDistribuicao(estado, { itens, divisao = {} }) {
   const resumo = new Map(); // actorId -> { moedas, itens: [] }
   const reg = (id) => {
     if (!resumo.has(id)) resumo.set(id, { moedas: { tc: 0, tp: 0, to: 0 }, itens: [] });
@@ -651,16 +822,13 @@ async function executarDistribuicao(estado, { moedas: idsMoedas, itens }) {
   };
   const avisos = [];
 
-  // Moedas
-  const temMoedas = estado.moedas.tc || estado.moedas.tp || estado.moedas.to;
-  if (temMoedas && idsMoedas.length) {
-    const { cada, sobraTC } = dividirMoedas(estado.moedas, idsMoedas.length);
-    idsMoedas.forEach((id, i) => {
-      const m = reg(id).moedas;
-      m.to += cada.to;
-      m.tp += cada.tp;
-      m.tc += cada.tc + (i === 0 ? sobraTC : 0);
-    });
+  // Moedas (divisão confirmada pelo mestre)
+  for (const [id, d] of Object.entries(divisao)) {
+    if (!emTC(d)) continue; // quem ficou sem moedas não aparece no resumo
+    const m = reg(id).moedas;
+    m.to += d.to;
+    m.tp += d.tp;
+    m.tc += d.tc;
   }
 
   // Itens

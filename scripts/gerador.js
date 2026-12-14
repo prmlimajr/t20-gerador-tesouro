@@ -417,26 +417,57 @@ export function gerarTesouro({ nd, tipo = "padrao" }) {
   const linha = T.tesouroPorND[nd];
   if (!linha) throw new Error(`${MODULE_ID} | ND inválido: ${nd}`);
 
-  const ctx = { moedas: { tc: 0, tp: 0, to: 0 }, entradas: [], log: [], metade: tipo === "metade" };
+  const blocos = [];
   if (tipo !== "nenhum") {
     const vezes = tipo === "dobro" ? 2 : 1;
+    const metade = tipo === "metade";
     for (let i = 0; i < vezes; i++) {
-      if (vezes > 1) ctx.log.push(`— Rolagem ${i + 1} de ${vezes} —`);
-      rolarDinheiro(linha, ctx);
-      rolarItens(linha, ctx);
+      const rodada = vezes > 1 ? `Rolagem ${i + 1} de ${vezes}` : null;
+      blocos.push(rolarBloco({ nd, tipo: "dinheiro", metade, rodada }), rolarBloco({ nd, tipo: "itens", metade, rodada }));
     }
   }
+  const moedas = { tc: 0, tp: 0, to: 0 };
+  for (const b of blocos) for (const k of Object.keys(moedas)) moedas[k] += b.moedas[k];
 
   return {
     id: foundry.utils.randomID(),
     aberto: true,
     nd,
     tipo,
-    moedas: ctx.moedas,
-    entradas: ctx.entradas,
-    log: ctx.log,
+    moedas,
+    entradas: blocos.flatMap((b) => b.entradas),
+    // cada rolagem da tabela (Dinheiro, Itens), sem as entradas: permite rerrolar só uma delas
+    blocos: blocos.map(({ entradas, ...b }) => b),
+    log: logDosBlocos(blocos),
     distribuido: false
   };
+}
+
+/**
+ * Uma rolagem da tabela Tesouro por ND (coluna Dinheiro ou Itens).
+ * As entradas geradas levam o id da rolagem (entrada.bloco).
+ * @returns {{id:string, tipo:"dinheiro"|"itens", rodada:string|null, moedas:object, log:string[], entradas:object[]}}
+ */
+export function rolarBloco({ nd, tipo, metade = false, rodada = null, id = foundry.utils.randomID() }) {
+  if (!T) throw new Error(`${MODULE_ID} | tabelas não carregadas`);
+  const linha = T.tesouroPorND[nd];
+  if (!linha) throw new Error(`${MODULE_ID} | ND inválido: ${nd}`);
+  const ctx = { moedas: { tc: 0, tp: 0, to: 0 }, entradas: [], log: [], metade };
+  (tipo === "dinheiro" ? rolarDinheiro : rolarItens)(linha, ctx);
+  for (const e of ctx.entradas) e.bloco = id;
+  return { id, tipo, rodada, moedas: ctx.moedas, log: ctx.log, entradas: ctx.entradas };
+}
+
+/** Log completo a partir das rolagens ("— Rolagem 1 de 2 —" separa as rodadas do dobro). */
+export function logDosBlocos(blocos) {
+  const log = [];
+  let rodada = null;
+  for (const b of blocos) {
+    if (b.rodada && b.rodada !== rodada) log.push(`— ${b.rodada} —`);
+    rodada = b.rodada;
+    log.push(...b.log);
+  }
+  return log;
 }
 
 /* -------------------------------------------- */

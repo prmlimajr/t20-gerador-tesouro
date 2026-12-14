@@ -1,6 +1,6 @@
 import { MODULE_ID, carregarTabelas, gerarTesouro, tabelas } from "./gerador.js";
 import * as A from "./acoes.js";
-import { mostrarDeNovo, renderizar } from "./tela.js";
+import { elevarJanela, mostrarDeNovo, renderizar } from "./tela.js";
 
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "perguntarAoEncerrar", {
@@ -106,4 +106,13 @@ Hooks.on("getSceneControlButtons", (controls) => {
     let ordem = Object.keys(tokens.tools).length;
     for (const f of ferramentas) tokens.tools[f.name] = { ...f, order: ++ordem, onChange: acoes[f.name] };
   }
+});
+
+/* Janelas abertas com o tesouro na tela (ficha de item, diálogos) aparecem por cima dela. */
+/* Só janelas soltas: barra lateral, hotbar, HUD etc. também são aplicações e ficam como estão. */
+Hooks.on("renderApplication", (app) => {
+  if (app.popOut) elevarJanela(app.element?.[0] ?? app.element);
+});
+Hooks.on("renderApplicationV2", (app, elemento) => {
+  if (app.hasFrame) elevarJanela(elemento ?? app.element);
 });

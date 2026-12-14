@@ -11,7 +11,9 @@ let raiz = null;
 let idMostrado = null;
 let fechadoLocal = null; // jogador fechou a tela deste tesouro
 let editando = false;
+let minimizado = false; // cada um minimiza a própria tela; só o mestre fecha para todos
 const vistos = new Set();
+const escolhaRerrolagem = new Map(); // bloco → jogador escolhido no seletor do mestre (antes de liberar)
 
 /* -------------------------------------------- */
 /*  Arte do baú (SVG)                           */
@@ -181,7 +183,8 @@ function iniciarAbertura(estado, { jaChegou = false } = {}) {
   }
   const pular = (ev) => {
     if (ev.type === "keydown" && !["Escape", "Enter", " "].includes(ev.key)) return;
-    if (!raiz || raiz.classList.contains("revela")) return;
+    // minimizado: as teclas são do Foundry (ex.: Enter no chat)
+    if (!raiz || minimizado || raiz.classList.contains("revela")) return;
     ev.preventDefault();
     revelar(estado, { pulou: true });
   };
@@ -362,11 +365,48 @@ function construir(estado) {
   );
   cartao.append(hero, corpo);
 
-  raiz.append(intro, cartao);
+  const canto = el("div", "t20t-canto");
+  canto.append(botao("fa-window-minimize", "", () => alternarMinimizado(true), { classe: "t20t-minimizar", titulo: "Minimizar" }));
+  const pilula = el("button", "t20t-pilula");
+  pilula.type = "button";
+  pilula.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    alternarMinimizado(false);
+  });
+
+  raiz.append(intro, cartao, canto, pilula);
   document.body.append(raiz);
   atualizarIntro(estado);
   if (estado.fase === "fechado") iniciarEspera();
   else iniciarAbertura(estado);
+}
+
+/* -------------------------------------------- */
+/*  Minimizar / expandir                        */
+/* -------------------------------------------- */
+
+function alternarMinimizado(valor) {
+  if (!raiz) return;
+  minimizado = valor;
+  raiz.classList.toggle("minimizado", valor);
+  raiz.querySelector(".t20t-pilula")?.classList.remove("novidade");
+  atualizarPilula(A.estadoAtual());
+}
+
+/** Texto da pílula que fica na tela enquanto o tesouro está minimizado. */
+function atualizarPilula(estado, { novidade = false } = {}) {
+  const pilula = raiz?.querySelector(".t20t-pilula");
+  if (!pilula) return;
+  const nome = A.esc(estado.abridorNome ?? "Alguém");
+  let texto;
+  if (estado.fase === "fechado") {
+    texto = estado.abridor === game.user.id ? "Você encontrou o baú do tesouro! Clique para abrir" : `Baú do tesouro · aguardando ${nome}`;
+  } else if (estado.distribuido) texto = "Tesouro distribuído";
+  else texto = `Tesouro · ND ${A.esc(estado.nd)}${estado.abertoPor ? ` · aberto por ${A.esc(estado.abertoPor)}` : ""}`;
+  pilula.innerHTML = `<i class="fa-solid fa-gem"></i><span>${texto}</span><i class="fa-solid fa-up-right-and-down-left-from-center"></i>`;
+  pilula.dataset.tooltip = "Expandir";
+  pilula.classList.toggle("chamando", estado.fase === "fechado" && estado.abridor === game.user.id);
+  if (novidade && minimizado) pilula.classList.add("novidade");
 }
 
 function desenharHero(estado) {
@@ -537,7 +577,7 @@ function linhaEntrada(e, { acoes = true } = {}) {
 
 /** Quem quer o item (visível para todos) e o botão "Quero este item" (jogadores). */
 function desenharPedidos(li, e, estado) {
-  if (e.categoria === "riqueza" || e.categoria === "escolha") return;
+  if (e.categoria === "escolha") return;
   const pedidos = A.pedidosDe(estado, e.id);
   const podePedir = !game.user.isGM && !estado.distribuido;
   if (!pedidos.length && !podePedir) return;
@@ -639,16 +679,60 @@ function desenharDetalhes(estado) {
   secao.append(el("div", "t20t-detalhes-cab", `<h3>Detalhes das rolagens</h3><span>Tesouro por ND</span>`));
   const grade = el("div", "t20t-detalhes-grade");
   const blocos = blocosDoLog(estado.log);
-  for (const b of blocos) {
+  // o log é montado a partir das rolagens, na mesma ordem (tesouros antigos não têm "blocos")
+  const rolagens = estado.blocos?.length === blocos.length ? estado.blocos : [];
+  blocos.forEach((b, i) => {
     const col = el("div", "t20t-rolagem");
     const titulo = [b.rodada, b.tipo].filter(Boolean).join(" · ");
     col.append(el("div", "t20t-rolagem-cab", `${A.esc(titulo)}${b.dado ? ` · <span class="dado">${A.esc(b.dado)}</span>` : ""}`));
     col.append(el("div", "t20t-rolagem-res", A.esc(b.resultado)));
     for (const l of b.linhas) col.append(el("div", "t20t-rolagem-det", `→ ${A.esc(l)}`));
+    const controles = controlesRerrolagem(estado, rolagens[i]);
+    if (controles) col.append(controles);
     grade.append(col);
-  }
+  });
   if (!blocos.length) grade.append(el("p", "t20t-nota", "Sem rolagens registradas."));
   secao.append(grade, el("p", "t20t-nota", "Clique em um item para ver as rolagens dele."));
+}
+
+/**
+ * Rerrolar uma rolagem: o mestre escolhe o jogador (padrão: quem abriu o baú) e libera;
+ * o jogador liberado vê o botão "Rerrolar"; os outros veem quem pode rerrolar.
+ */
+function controlesRerrolagem(estado, bloco) {
+  if (!bloco || estado.distribuido || estado.fase === "fechado") return null;
+  const caixa = el("div", "t20t-rerrolar");
+  const liberado = estado.rerrolagens?.[bloco.id];
+  const u = liberado ? game.users.get(liberado) : null;
+  if (u) {
+    if (u.id === game.user.id) {
+      caixa.append(botao("fa-dice", "Rerrolar", () => A.pedirRerrolagem(bloco.id), { classe: "primario", titulo: "O mestre liberou: role esta rolagem de novo" }));
+    } else caixa.append(el("span", "t20t-rerrolar-info", `<i class="fa-solid fa-dice"></i> ${A.esc(u.name)} pode rerrolar`));
+    if (game.user.isGM) caixa.append(botao("fa-xmark", "", () => A.cancelarRerrolagem(bloco.id), { titulo: "Cancelar a liberação" }));
+    return caixa;
+  }
+  if (!game.user.isGM) return null;
+
+  const jogadores = game.users.filter((x) => x.active && !x.isGM);
+  const opcoes = [...jogadores.map((x) => [x.id, x.name]), [game.user.id, "Você (mestre)"]];
+  const sel = el("select", "t20t-rerrolar-quem");
+  sel.setAttribute("aria-label", "Quem rerrola");
+  const padrao = escolhaRerrolagem.get(bloco.id) ?? estado.abridor;
+  for (const [id, nome] of opcoes) {
+    const op = el("option", null, A.esc(nome));
+    op.value = id;
+    op.selected = id === padrao;
+    sel.append(op);
+  }
+  sel.addEventListener("change", () => escolhaRerrolagem.set(bloco.id, sel.value));
+  sel.addEventListener("click", (ev) => ev.stopPropagation());
+  caixa.append(
+    sel,
+    botao("fa-unlock", "Liberar rerrolagem", () => A.liberarRerrolagem(bloco.id, sel.value), {
+      titulo: "Libera só esta rolagem para ser rolada de novo pelo jogador escolhido"
+    })
+  );
+  return caixa;
 }
 
 function desenharConversoes(estado) {
@@ -676,7 +760,7 @@ function desenharBarra(estado) {
   const dir = el("div", "t20t-barra-grupo");
   barra.append(esq, dir);
   if (!game.user.isGM) {
-    dir.append(botao("", "Fechar", () => fecharLocal()));
+    dir.append(botao("fa-window-minimize", "Minimizar", () => alternarMinimizado(true), { titulo: "Só o mestre pode fechar o tesouro" }));
     return;
   }
   const fechado = estado.distribuido;
@@ -723,7 +807,42 @@ function atualizar(estado, primeira = false) {
 /*  API da tela                                 */
 /* -------------------------------------------- */
 
+/* -------------------------------------------- */
+/*  Janelas por cima da tela                    */
+/* -------------------------------------------- */
+
+const Z_TELA = 9000; // z-index da tela (styles/main.css)
+const elevadas = new Map(); // elemento → MutationObserver
+
+/**
+ * Janela aberta com o tesouro na tela (ficha de um item, diálogos): fica por cima dela.
+ * O Foundry continua trazendo a janela clicada para a frente (z-index crescente); o
+ * observador só soma a altura da tela, mantendo a ordem entre as janelas.
+ */
+export function elevarJanela(elemento) {
+  if (!raiz || minimizado || !(elemento instanceof HTMLElement) || elevadas.has(elemento)) return;
+  const ajustar = () => {
+    const z = Number(elemento.style.zIndex) || 0;
+    if (z <= Z_TELA) elemento.style.zIndex = String(Z_TELA + z + 1);
+  };
+  ajustar();
+  const obs = new MutationObserver(ajustar);
+  obs.observe(elemento, { attributes: true, attributeFilter: ["style"] });
+  elevadas.set(elemento, obs);
+}
+
+/** A tela saiu: as janelas voltam à altura normal. */
+function baixarJanelas() {
+  for (const [elemento, obs] of elevadas) {
+    obs.disconnect();
+    const z = Number(elemento.style.zIndex) || 0;
+    if (elemento.isConnected && z > Z_TELA) elemento.style.zIndex = String(z - Z_TELA - 1);
+  }
+  elevadas.clear();
+}
+
 function destruir() {
+  baixarJanelas();
   limparTemporizadores();
   if (raiz?._pular) document.removeEventListener("keydown", raiz._pular);
   raiz?.remove();
@@ -732,6 +851,7 @@ function destruir() {
 }
 
 function fecharLocal() {
+  baixarJanelas();
   fechadoLocal = idMostrado;
   if (!raiz) return;
   limparTemporizadores();
@@ -758,24 +878,32 @@ export function renderizar(estado) {
   if (novo) {
     destruir();
     vistos.clear();
+    escolhaRerrolagem.clear();
     editando = false;
+    minimizado = false;
     construir(estado);
     idMostrado = estado.id;
   }
-  if (estado.fase === "fechado") return void atualizarIntro(estado);
+  if (estado.fase === "fechado") {
+    atualizarIntro(estado);
+    return void atualizarPilula(estado);
+  }
   // o jogador sorteado abriu o baú: abre para todos, a partir do baú que já estava na tela
   if (!novo && raiz.classList.contains("fechado")) {
     limparTemporizadores();
     raiz.classList.remove("aguardando", "abrindo");
     atualizarIntro(estado);
     atualizar(estado, true);
+    atualizarPilula(estado, { novidade: true });
     return void iniciarAbertura(estado, { jaChegou: true });
   }
   atualizar(estado, novo);
+  atualizarPilula(estado, { novidade: !novo && Boolean(estado.distribuido) });
 }
 
 /** Reabre localmente (jogador que fechou). */
 export function mostrarDeNovo() {
   fechadoLocal = null;
+  if (raiz) return alternarMinimizado(false);
   renderizar(A.estadoAtual());
 }
