@@ -26,19 +26,70 @@ export const esc = (s) =>
 export const estadoAtual = () => game.settings.get(MODULE_ID, "estado") ?? {};
 
 async function salvar(estado) {
+  try {
+    await anexarUuids(estado);
+  } catch (err) {
+    console.warn(`${MODULE_ID} | não foi possível localizar os itens nos compêndios`, err);
+  }
   await game.settings.set(MODULE_ID, "estado", estado);
 }
 
+/* Alterações em fila: pedidos de vários jogadores ao mesmo tempo não se sobrescrevem. */
+let fila = Promise.resolve();
+
 /** Aplica uma alteração ao estado e sincroniza com todos. */
-export async function alterar(fn) {
-  if (!game.user.isGM) return;
-  const estado = foundry.utils.deepClone(estadoAtual());
-  if (!estado?.id) return;
-  const r = await fn(estado);
-  if (r === false) return;
-  await salvar(estado);
-  return r;
+export function alterar(fn) {
+  if (!game.user.isGM) return Promise.resolve();
+  const p = fila.then(async () => {
+    const estado = foundry.utils.deepClone(estadoAtual());
+    if (!estado?.id) return;
+    const r = await fn(estado);
+    if (r === false) return;
+    await salvar(estado);
+    return r;
+  });
+  fila = p.catch((err) => console.error(`${MODULE_ID} |`, err));
+  return p;
 }
+
+/* -------------------------------------------- */
+/*  Jogadores → mestre (socket)                 */
+/* -------------------------------------------- */
+
+export const SOCKET = `module.${MODULE_ID}`;
+
+/** Envia um pedido ao mestre (ou executa direto, se quem pede é o mestre). */
+function pedirAoMestre(acao, dados) {
+  const msg = { acao, ...dados, userId: game.user.id };
+  if (game.user.isGM) {
+    processar(msg);
+    return true;
+  }
+  if (!game.users.activeGM) {
+    ui.notifications.warn("É preciso que o mestre esteja conectado.");
+    return false;
+  }
+  game.socket.emit(SOCKET, msg);
+  return true;
+}
+
+/** Recebe os pedidos dos jogadores (só o mestre ativo processa). */
+export function receberSocket(msg) {
+  if (!game.user.isGM || !game.users.activeGM?.isSelf) return;
+  processar(msg);
+}
+
+function processar({ acao, id, userId, entrada, quer }) {
+  if (!id || estadoAtual()?.id !== id) return;
+  if (acao === "abrir") return abrirBau(userId);
+  if (acao === "pedido") return alternarPedido(entrada, userId, Boolean(quer));
+}
+
+/** O jogador sorteado clicou no baú. */
+export const pedirAbertura = () => pedirAoMestre("abrir", { id: estadoAtual().id });
+
+/** O jogador indica que quer (ou desiste de) um item. */
+export const pedirItem = (entrada, quer) => pedirAoMestre("pedido", { id: estadoAtual().id, entrada, quer });
 
 /* -------------------------------------------- */
 /*  Gerar                                       */
@@ -52,9 +103,112 @@ export async function gerarEMostrar({ nd, tipo }) {
     ui.notifications.info(`Tesouro "Nenhum": a criatura não traz tesouro (ND ${nd}).`);
     return null;
   }
-  const estado = gerarTesouro({ nd, tipo });
+  gerarTesouro({ nd, tipo }); // valida o ND antes de mostrar o baú
+  const abridor = sortearAbridor();
+  const estado = {
+    id: foundry.utils.randomID(),
+    aberto: true,
+    fase: "fechado",
+    nd,
+    tipo,
+    abridor: abridor.id,
+    abridorNome: abridor.name,
+    moedas: { tc: 0, tp: 0, to: 0 },
+    entradas: [],
+    log: [],
+    pedidos: {},
+    distribuido: false
+  };
   await salvar(estado);
   return estado;
+}
+
+/** Sorteia, entre os jogadores conectados, quem abre o baú (sem jogadores, o mestre). */
+function sortearAbridor(excluir = null) {
+  const jogadores = game.users.filter((u) => u.active && !u.isGM);
+  const outros = jogadores.filter((u) => u.id !== excluir);
+  const lista = outros.length ? outros : jogadores;
+  if (!lista.length) return game.user;
+  return lista[Math.floor(Math.random() * lista.length)];
+}
+
+/** Abre o baú: rola o tesouro em nome de quem abriu. */
+export const abrirBau = (userId = game.user.id) =>
+  alterar(async (e) => {
+    if (e.fase !== "fechado") return false;
+    const u = game.users.get(userId);
+    if (!u || (!u.isGM && userId !== e.abridor)) return false;
+    await carregarTabelas();
+    const g = gerarTesouro({ nd: e.nd, tipo: e.tipo });
+    Object.assign(e, { fase: "aberto", abertoPor: u.name, moedas: g.moedas, entradas: g.entradas, log: g.log, pedidos: {} });
+  });
+
+/** Sorteia outro jogador para abrir o baú (ex.: o sorteado saiu). */
+export const resortearAbridor = () =>
+  alterar((e) => {
+    if (e.fase !== "fechado") return false;
+    const u = sortearAbridor(e.abridor);
+    e.abridor = u.id;
+    e.abridorNome = u.name;
+  });
+
+/** Registra (ou retira) o interesse de um jogador num item. */
+export const alternarPedido = (entradaId, userId, quer) =>
+  alterar((e) => {
+    if (e.distribuido || e.fase === "fechado" || !game.users.get(userId)) return false;
+    const ent = e.entradas.find((x) => x.id === entradaId);
+    if (!ent || ent.categoria === "escolha" || ent.categoria === "riqueza") return false;
+    e.pedidos ??= {};
+    const lista = new Set(e.pedidos[entradaId] ?? []);
+    if (quer) lista.add(userId);
+    else lista.delete(userId);
+    e.pedidos[entradaId] = [...lista];
+  });
+
+/** Jogadores (ativos ou não) que pediram um item. */
+export const pedidosDe = (estado, entradaId) => (estado.pedidos?.[entradaId] ?? []).filter((id) => game.users.get(id));
+
+/* -------------------------------------------- */
+/*  Descrição dos itens                         */
+/* -------------------------------------------- */
+
+/** Liga cada item ao documento do compêndio (ou do mundo) com o mesmo nome. */
+async function anexarUuids(estado) {
+  const todas = (estado.entradas ?? []).flatMap((e) => (e.categoria === "escolha" ? e.opcoes ?? [] : [e]));
+  const pendentes = todas.filter((e) => e.categoria !== "riqueza" && e.uuidDe !== (e.base ?? e.nome));
+  if (!pendentes.length) return;
+  const idx = await indice();
+  for (const e of pendentes) {
+    e.uuidDe = e.base ?? e.nome;
+    e.uuid = idx.get(normalizar(e.uuidDe)) ?? null;
+  }
+}
+
+/** Abre a ficha do item (compêndio ou mundo); sem ficha, mostra o que o sorteio informa. */
+export async function verItem(ent) {
+  let doc = null;
+  if (ent.uuid) {
+    try {
+      doc = await fromUuid(ent.uuid);
+    } catch {
+      doc = null;
+    }
+  }
+  if (doc?.sheet) return doc.sheet.render(true);
+  const linhas = [
+    ent.rotulo ? `<p><strong>${esc(ent.rotulo)}</strong>${ent.ref ? ` — ${esc(ent.ref)}` : ""}</p>` : "",
+    ent.detalhes?.length ? `<ul>${ent.detalhes.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "",
+    ent.valor != null ? `<p>Valor: T$ ${Number(ent.valor).toLocaleString("pt-BR")}</p>` : "",
+    ent.espacos != null ? `<p>Espaços: ${Number(ent.espacos).toLocaleString("pt-BR")}</p>` : "",
+    `<p class="hint">Não há uma ficha deste item nos compêndios.</p>`
+  ].join("");
+  return DialogV2().prompt({
+    window: { title: nomeCompleto(ent), icon: "fa-solid fa-gem" },
+    position: { width: 420 },
+    content: `<div class="t20t-ver-item">${linhas}</div>`,
+    ok: { label: "Fechar", icon: "fa-solid fa-check" },
+    rejectClose: false
+  });
 }
 
 const ND_ENCONTRO_ID = "t20-calcular-nd-encontro";
@@ -391,21 +545,46 @@ export async function abrirDistribuicao() {
   const estado = foundry.utils.deepClone(estadoAtual());
   if (!estado?.id) return;
   if (estado.distribuido) return ui.notifications.info("Este tesouro já foi distribuído.");
+  if (estado.fase === "fechado") return ui.notifications.warn("O baú ainda não foi aberto.");
   if (estado.entradas.some((e) => e.categoria === "escolha")) {
     return ui.notifications.warn("Escolha uma das opções dos itens marcados com 2D antes de distribuir.");
   }
   const atores = candidatos();
   if (!atores.length) return ui.notifications.warn("Nenhum personagem de jogador encontrado para receber o tesouro.");
 
-  const opcoesAtores = (sel) =>
-    `<option value="">— Não entregar —</option>` +
-    atores.map((a) => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(a.name)}</option>`).join("");
+  const opcoesAtores = (sel, { disputa = null } = {}) => {
+    const primeiro = disputa
+      ? `<option value="?" selected disabled>— Escolha quem fica —</option>`
+      : `<option value="">— Não entregar —</option>`;
+    // na disputa, os personagens de quem pediu vêm primeiro
+    const ordem = disputa ? [...atores.filter((a) => disputa.has(a.id)), ...atores.filter((a) => !disputa.has(a.id))] : atores;
+    return primeiro + (disputa ? `<option value="">— Não entregar —</option>` : "") +
+      ordem.map((a) => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(a.name)}${disputa?.has(a.id) ? " ★" : ""}</option>`).join("");
+  };
+
+  /** Personagem de um usuário entre os candidatos (o atribuído a ele ou o primeiro de que é dono). */
+  const personagemDe = (userId) => {
+    const u = game.users.get(userId);
+    if (!u) return null;
+    if (u.character && atores.includes(u.character)) return u.character;
+    return atores.find((a) => a.testUserPermission(u, "OWNER")) ?? null;
+  };
 
   const temMoedas = estado.moedas.tc || estado.moedas.tp || estado.moedas.to;
   const linhasItens = estado.entradas
     .map((e, i) => {
       const q = e.quantidade > 1 ? ` ×${e.quantidade}` : "";
-      return `<tr><td>${esc(nomeCompleto(e))}${q}</td><td><select name="item-${e.id}">${opcoesAtores(atores[i % atores.length].id)}</select></td></tr>`;
+      const pedidos = pedidosDe(estado, e.id);
+      const nomes = pedidos.map((id) => esc(game.users.get(id)?.name)).join(", ");
+      if (pedidos.length > 1) {
+        const disputa = new Set(pedidos.map(personagemDe).filter(Boolean).map((a) => a.id));
+        return `<tr class="disputado"><td>${esc(nomeCompleto(e))}${q}<small><i class="fa-solid fa-people-arrows"></i> Disputado: ${nomes}</small></td>
+          <td><select name="item-${e.id}" data-disputado>${opcoesAtores(null, { disputa })}</select></td></tr>`;
+      }
+      const dono = pedidos.length ? personagemDe(pedidos[0]) : null;
+      const padrao = dono?.id ?? atores[i % atores.length].id;
+      const nota = pedidos.length ? `<small><i class="fa-solid fa-hand"></i> Pedido por ${nomes}${dono ? "" : " (sem personagem)"}</small>` : "";
+      return `<tr${pedidos.length ? ` class="pedido"` : ""}><td>${esc(nomeCompleto(e))}${q}${nota}</td><td><select name="item-${e.id}">${opcoesAtores(padrao)}</select></td></tr>`;
     })
     .join("");
 
@@ -420,13 +599,27 @@ export async function abrirDistribuicao() {
           : ""
       }
       ${linhasItens ? `<table class="t20t-dist-itens"><thead><tr><th>Item</th><th>Para</th></tr></thead><tbody>${linhasItens}</tbody></table>` : ""}
+      ${linhasItens.includes("data-disputado") ? `<p class="hint t20t-dist-aviso"><i class="fa-solid fa-people-arrows"></i> Escolha quem fica com cada item disputado para distribuir.</p>` : ""}
     </div>`;
+
+  // "Distribuir" só libera depois de escolher o dono de cada item disputado
+  const aoRenderizar = (ev, x) => {
+    const raizDialogo = x?.element ?? x?.[0] ?? x;
+    if (!(raizDialogo instanceof HTMLElement)) return;
+    const ok = raizDialogo.querySelector('[data-action="ok"]');
+    const selects = [...raizDialogo.querySelectorAll("select[data-disputado]")];
+    if (!ok || !selects.length) return;
+    const conferir = () => (ok.disabled = selects.some((s) => s.value === "?"));
+    selects.forEach((s) => s.addEventListener("change", conferir));
+    conferir();
+  };
 
   const r = await DialogV2().wait({
     window: { title: "Distribuir tesouro", icon: "fa-solid fa-people-group" },
     position: { width: 560 },
     content,
     rejectClose: false,
+    render: aoRenderizar,
     buttons: [
       {
         action: "ok",
@@ -435,7 +628,12 @@ export async function abrirDistribuicao() {
         default: true,
         callback: (ev, b) => ({
           moedas: atores.filter((a) => b.form.elements[`moeda-${a.id}`]?.checked).map((a) => a.id),
-          itens: Object.fromEntries(estado.entradas.map((e) => [e.id, b.form.elements[`item-${e.id}`]?.value || ""]))
+          itens: Object.fromEntries(
+            estado.entradas.map((e) => {
+              const v = b.form.elements[`item-${e.id}`]?.value || "";
+              return [e.id, v === "?" ? "" : v];
+            })
+          )
         })
       },
       { action: "cancelar", label: "Cancelar" }

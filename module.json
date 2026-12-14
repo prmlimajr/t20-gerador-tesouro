@@ -35,5 +35,6 @@
   ],
   "styles": [
     "styles/main.css"
-  ]
+  ],
+  "socket": true
 }

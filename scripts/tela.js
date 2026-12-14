@@ -162,12 +162,14 @@ function limparTemporizadores() {
   temporizadores = [];
 }
 
-function iniciarAbertura(estado) {
+function iniciarAbertura(estado, { jaChegou = false } = {}) {
   const vazio = !temConteudo(estado);
   // sem animação: painel direto, sem contagem (depois de desenhado o conteúdo)
   if (reduzirMovimento()) return void requestAnimationFrame(() => revelar(estado, { pulou: true, contar: false }));
   void raiz.offsetWidth; // aplica o estilo inicial antes das animações
-  for (const [fase, t] of FASES) {
+  // baú que já estava na tela (fechado, esperando o jogador): começa no tremor
+  const fases = jaChegou ? FASES.filter(([f]) => f !== "chegada").map(([f, t]) => [f, t - 650]) : FASES;
+  for (const [fase, t] of fases) {
     temporizadores.push(
       setTimeout(() => {
         if (!raiz) return;
@@ -186,6 +188,65 @@ function iniciarAbertura(estado) {
   raiz.querySelector(".t20t-intro").addEventListener("pointerdown", pular);
   document.addEventListener("keydown", pular);
   raiz._pular = pular;
+}
+
+/*
+ * Baú fechado: cai, pousa e fica vibrando até o jogador sorteado clicar nele.
+ * O tesouro só é rolado quando ele abre.
+ */
+function iniciarEspera() {
+  if (reduzirMovimento()) return void raiz.classList.add("chegada", "aguardando");
+  void raiz.offsetWidth;
+  raiz.classList.add("chegada");
+  temporizadores.push(setTimeout(() => raiz?.classList.add("aguardando"), 650));
+}
+
+/** O jogador sorteado clicou no baú. */
+function clicarBau(ev) {
+  ev?.preventDefault?.();
+  ev?.stopPropagation?.();
+  if (!raiz?.classList.contains("abridor") || raiz.classList.contains("abrindo")) return;
+  raiz.classList.add("abrindo");
+  if (A.pedirAbertura() === false) return void raiz.classList.remove("abrindo");
+  // se o mestre não responder, permite tentar de novo
+  const r = raiz;
+  setTimeout(() => r.isConnected && r.classList.contains("fechado") && r.classList.remove("abrindo"), 8000);
+}
+
+function atualizarIntro(estado) {
+  const fechado = estado.fase === "fechado";
+  const souAbridor = fechado && estado.abridor === game.user.id;
+  raiz.classList.toggle("fechado", fechado);
+  raiz.classList.toggle("abridor", souAbridor);
+
+  const bau = raiz.querySelector(".t20t-bau-wrap");
+  bau.tabIndex = souAbridor ? 0 : -1;
+  if (souAbridor) {
+    bau.setAttribute("role", "button");
+    bau.setAttribute("aria-label", "Abrir o baú do tesouro");
+  } else bau.removeAttribute("role");
+
+  const chamada = raiz.querySelector(".t20t-intro-chamada");
+  const nome = A.esc(estado.abridorNome ?? "Alguém");
+  chamada.innerHTML = !fechado
+    ? ""
+    : souAbridor
+      ? `<h2>Você encontrou o baú do tesouro!</h2><p><i class="fa-solid fa-hand-pointer"></i> Clique no baú para abri-lo.</p>`
+      : `<h2>${nome} encontrou o baú do tesouro!</h2><p>Aguardando ${nome} abrir o baú…</p>`;
+
+  const mestre = raiz.querySelector(".t20t-intro-mestre");
+  mestre.replaceChildren();
+  if (fechado && game.user.isGM) {
+    if (!souAbridor) mestre.append(botao("fa-box-open", "Abrir agora", () => A.abrirBau(), { titulo: `Abre o baú no lugar de ${estado.abridorNome ?? "jogador"}` }));
+    mestre.append(
+      botao("fa-shuffle", "Sortear outro jogador", () => A.resortearAbridor(), {
+        desativado: game.users.filter((u) => u.active && !u.isGM).length < 2
+      }),
+      botao("fa-xmark", "Cancelar", () => A.fecharTesouro(), { titulo: "Fecha o baú para todos" })
+    );
+  }
+
+  if (!fechado) raiz.querySelector(".t20t-intro-texto").textContent = temConteudo(estado) ? "Tesouro!" : "Nada de valor...";
 }
 
 function revelar(estado, { pulou = false, contar = true } = {}) {
@@ -245,7 +306,7 @@ function construir(estado) {
   raiz = el("div", "t20t-tela");
   raiz.id = "t20t-tela";
   const vazio = !temConteudo(estado);
-  raiz.classList.toggle("vazio", vazio);
+  raiz.classList.toggle("vazio", vazio && estado.fase !== "fechado");
 
   // abertura
   const intro = el("div", "t20t-intro");
@@ -261,9 +322,16 @@ function construir(estado) {
     brilhos.append(s);
   }
   palco.append(brilhos);
+  const bau = palco.querySelector(".t20t-bau-wrap");
+  bau.addEventListener("click", clicarBau);
+  bau.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") clicarBau(ev);
+  });
   intro.append(
+    el("div", "t20t-intro-chamada"),
     palco,
     el("div", "t20t-intro-texto", vazio ? "Nada de valor..." : "Tesouro!"),
+    el("div", "t20t-intro-mestre"),
     el("div", "t20t-intro-dica", "Clique para pular")
   );
 
@@ -273,12 +341,7 @@ function construir(estado) {
   cartao.setAttribute("aria-label", vazio ? "Nada de valor" : "Tesouro encontrado");
 
   const hero = el("header", "t20t-hero");
-  hero.append(
-    el("div", "t20t-sobretitulo", "Sorteio de tesouros"),
-    el("h1", "t20t-titulo", vazio ? "Nada de valor..." : "Tesouro encontrado!"),
-    el("p", "t20t-subtitulo", vazio ? "Nenhuma rolagem resultou em tesouro." : "Confira as riquezas e os itens antes de distribuí-los."),
-    el("div", "t20t-chip", `ND ${A.esc(estado.nd)} · Tesouro ${A.esc(ROTULO_TESOURO[estado.tipo] ?? estado.tipo)}`)
-  );
+  hero.append(el("div", "t20t-sobretitulo", "Sorteio de tesouros"), el("h1", "t20t-titulo"), el("p", "t20t-subtitulo"), el("div", "t20t-chip"));
 
   const corpo = el("div", "t20t-miolo");
   const resumo = el("div", "t20t-resumo");
@@ -301,7 +364,23 @@ function construir(estado) {
 
   raiz.append(intro, cartao);
   document.body.append(raiz);
-  iniciarAbertura(estado);
+  atualizarIntro(estado);
+  if (estado.fase === "fechado") iniciarEspera();
+  else iniciarAbertura(estado);
+}
+
+function desenharHero(estado) {
+  const vazio = !temConteudo(estado);
+  raiz.classList.toggle("vazio", vazio && estado.fase !== "fechado");
+  const cartao = raiz.querySelector(".t20t-cartao");
+  cartao.setAttribute("aria-label", vazio ? "Nada de valor" : "Tesouro encontrado");
+  raiz.querySelector(".t20t-titulo").textContent = vazio ? "Nada de valor..." : "Tesouro encontrado!";
+  raiz.querySelector(".t20t-subtitulo").textContent = vazio
+    ? "Nenhuma rolagem resultou em tesouro."
+    : "Confira as riquezas e os itens antes de distribuí-los.";
+  const partes = [`ND ${A.esc(estado.nd)}`, `Tesouro ${A.esc(ROTULO_TESOURO[estado.tipo] ?? estado.tipo)}`];
+  if (estado.abertoPor) partes.push(`Aberto por ${A.esc(estado.abertoPor)}`);
+  raiz.querySelector(".t20t-chip").innerHTML = partes.join(" · ");
 }
 
 function cartaoSecao(tipo, numero, titulo) {
@@ -408,7 +487,16 @@ function linhaEntrada(e, { acoes = true } = {}) {
   const qtd = el("div", "t20t-item-qtd", `${fmt(e.quantidade ?? 1)}×`);
   qtd.dataset.tooltip = CATEGORIA_ROTULO[classeRaridade(e)] ?? "";
   const txt = el("div", "t20t-item-texto");
-  txt.append(el("div", "t20t-item-nome", A.esc(e.nome)));
+  const nome = el("div", "t20t-item-nome");
+  const link = el("a", "t20t-item-link", A.esc(e.nome));
+  link.dataset.tooltip = "Ver descrição";
+  link.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    A.verItem(e);
+  });
+  nome.append(link);
+  txt.append(nome);
   const sub = [A.esc(e.rotulo ?? ""), e.ref ? A.esc(e.ref) : ""].filter(Boolean).join(" · ");
   if (sub) txt.append(el("div", "t20t-item-rotulo", sub));
   if (e.detalhes?.length) txt.append(el("div", "t20t-item-detalhes", e.detalhes.map((d) => `<span>${A.esc(d)}</span>`).join("")));
@@ -435,6 +523,7 @@ function linhaEntrada(e, { acoes = true } = {}) {
   }
 
   const estado = A.estadoAtual();
+  if (acoes) desenharPedidos(li, e, estado);
   if (acoes && game.user.isGM && editando && !estado.distribuido) {
     const ac = el("div", "t20t-item-acoes");
     if (e.gerador) ac.append(botao("fa-dice", "", () => A.rerrolar(e.id), { titulo: "Rerrolar este item" }));
@@ -444,6 +533,42 @@ function linhaEntrada(e, { acoes = true } = {}) {
     li.append(ac);
   }
   return li;
+}
+
+/** Quem quer o item (visível para todos) e o botão "Quero este item" (jogadores). */
+function desenharPedidos(li, e, estado) {
+  if (e.categoria === "riqueza" || e.categoria === "escolha") return;
+  const pedidos = A.pedidosDe(estado, e.id);
+  const podePedir = !game.user.isGM && !estado.distribuido;
+  if (!pedidos.length && !podePedir) return;
+  const quero = pedidos.includes(game.user.id);
+  const linha = el("div", `t20t-item-pedidos${pedidos.length > 1 ? " disputado" : ""}`);
+  const nomes = el("div", "t20t-pedidos-nomes");
+  if (pedidos.length) {
+    nomes.append(
+      el(
+        "span",
+        "t20t-pedidos-rotulo",
+        pedidos.length > 1 ? `<i class="fa-solid fa-people-arrows"></i> Disputado` : `<i class="fa-solid fa-hand"></i> Quer`
+      )
+    );
+    for (const id of pedidos) {
+      const u = game.users.get(id);
+      const chip = el("span", "t20t-pedido", A.esc(id === game.user.id ? "Você" : u.name));
+      chip.style.setProperty("--cor-jogador", u.color?.css ?? String(u.color ?? "#e2bd72"));
+      nomes.append(chip);
+    }
+  } else nomes.append(el("span", "t20t-pedidos-rotulo vazio", "Ninguém pediu ainda"));
+  linha.append(nomes);
+  if (podePedir) {
+    linha.append(
+      botao(quero ? "fa-hand-back-fist" : "fa-hand", quero ? "Desistir" : "Quero este item", () => A.pedirItem(e.id, !quero), {
+        classe: quero ? "ativo" : "primario",
+        titulo: quero ? "Retira o seu pedido" : "Avisa a mesa que você quer este item"
+      })
+    );
+  }
+  li.append(linha);
 }
 
 const CATEGORIA_ROTULO = {
@@ -580,6 +705,7 @@ function desenharBarra(estado) {
 function atualizar(estado, primeira = false) {
   if (!raiz) return;
   raiz.classList.toggle("editando", editando && game.user.isGM);
+  desenharHero(estado);
   desenharResumo(estado, primeira);
   desenharAviso(estado);
   desenharRiquezas(estado, primeira);
@@ -635,6 +761,15 @@ export function renderizar(estado) {
     editando = false;
     construir(estado);
     idMostrado = estado.id;
+  }
+  if (estado.fase === "fechado") return void atualizarIntro(estado);
+  // o jogador sorteado abriu o baú: abre para todos, a partir do baú que já estava na tela
+  if (!novo && raiz.classList.contains("fechado")) {
+    limparTemporizadores();
+    raiz.classList.remove("aguardando", "abrindo");
+    atualizarIntro(estado);
+    atualizar(estado, true);
+    return void iniciarAbertura(estado, { jaChegou: true });
   }
   atualizar(estado, novo);
 }

@@ -62,6 +62,8 @@ Hooks.once("ready", async () => {
     ui.notifications.error("T20 Tesouro: não foi possível carregar as tabelas.");
     return;
   }
+  // pedidos dos jogadores (abrir o baú, querer um item) chegam ao mestre por aqui
+  game.socket.on(A.SOCKET, (msg) => A.receberSocket(msg));
   const estado = game.settings.get(MODULE_ID, "estado");
   if (estado?.aberto) renderizar(estado);
 });

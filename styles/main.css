@@ -1110,3 +1110,204 @@
   margin: 4px 0 0;
   padding-left: 18px;
 }
+
+/* ============================================ */
+/*  Baú fechado: esperando o jogador sorteado   */
+/* ============================================ */
+
+.fechado .t20t-intro {
+  cursor: default;
+}
+.fechado .t20t-intro-dica,
+.fechado .t20t-intro-texto {
+  display: none;
+}
+/* vibra sem parar, com um fio de luz escapando pelas frestas */
+.aguardando .t20t-bau {
+  animation: t20t-vibrar 1.1s ease-in-out infinite;
+}
+.aguardando .t20t-luz {
+  animation: t20t-fresta 1.1s ease-in-out infinite alternate;
+}
+.aguardando .t20t-aura {
+  animation: t20t-fresta-aura 1.1s ease-in-out infinite alternate;
+}
+/* o sorteado: o baú chama o clique */
+.abridor .t20t-bau-wrap {
+  cursor: pointer;
+  outline: none;
+}
+.abridor.aguardando .t20t-bau {
+  filter: drop-shadow(0 0 14px rgba(255, 205, 90, 0.55));
+  transition: filter 0.2s ease;
+}
+.abridor.aguardando .t20t-bau-wrap:hover .t20t-bau,
+.abridor.aguardando .t20t-bau-wrap:focus-visible .t20t-bau {
+  filter: drop-shadow(0 0 26px rgba(255, 215, 110, 0.95));
+}
+/* clicou: treme mais forte enquanto o mestre rola o tesouro */
+.abrindo .t20t-bau {
+  animation: t20t-vibrar 0.28s linear infinite;
+}
+.abrindo .t20t-bau-wrap {
+  cursor: progress;
+}
+
+.t20t-intro-chamada {
+  position: relative;
+  z-index: 3;
+  margin-bottom: 10px;
+  text-align: center;
+  opacity: 0;
+  animation: t20t-aparecer 0.4s ease 0.7s forwards;
+}
+.t20t-intro-chamada:empty {
+  display: none;
+}
+.t20t-intro-chamada h2 {
+  margin: 0 0 6px;
+  border: none;
+  font-family: var(--t20t-titulo);
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: var(--t20t-ouro-claro);
+  text-shadow: 0 0 18px rgba(255, 196, 80, 0.6), 0 3px 0 #6b4a14, 0 6px 14px #000;
+}
+.t20t-intro-chamada p {
+  margin: 0;
+  font-size: 16px;
+  color: var(--t20t-suave);
+}
+.abridor .t20t-intro-chamada p {
+  color: var(--t20t-ouro-claro);
+  font-weight: 600;
+  animation: t20t-chamar 1.4s ease-in-out infinite;
+}
+.abre .t20t-intro-chamada {
+  display: none;
+}
+.t20t-intro-mestre {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
+}
+.t20t-intro-mestre:empty,
+.abre .t20t-intro-mestre {
+  display: none;
+}
+
+/* ============================================ */
+/*  Itens: descrição e pedidos dos jogadores    */
+/* ============================================ */
+
+.t20t-item-link {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted color-mix(in srgb, var(--cor) 70%, transparent);
+  text-underline-offset: 3px;
+}
+.t20t-item-link:hover {
+  color: color-mix(in srgb, var(--cor) 55%, #fff);
+  text-shadow: none;
+}
+.t20t-item-pedidos {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--cor) 25%, transparent);
+}
+.t20t-pedidos-nomes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.t20t-pedidos-rotulo {
+  color: var(--t20t-ouro-claro);
+  font-weight: 600;
+}
+.t20t-pedidos-rotulo.vazio {
+  color: var(--t20t-suave);
+  font-weight: normal;
+  font-style: italic;
+}
+.t20t-item-pedidos.disputado .t20t-pedidos-rotulo {
+  color: #ff9a48;
+}
+.t20t-pedido {
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--cor-jogador);
+  background: color-mix(in srgb, var(--cor-jogador) 22%, transparent);
+  color: #fff;
+  font-weight: 600;
+}
+.t20t-item-pedidos .t20t-btn {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  flex: none;
+}
+
+/* distribuição: itens pedidos e disputados */
+.t20t-dist-itens td small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.t20t-dist-itens tr.pedido td small {
+  color: #3a8b4a;
+}
+.t20t-dist-itens tr.disputado td {
+  background: rgba(255, 154, 72, 0.14);
+}
+.t20t-dist-itens tr.disputado td small {
+  color: #c25e10;
+  font-weight: bold;
+}
+.t20t-dist-aviso {
+  margin-top: 8px;
+}
+
+@keyframes t20t-vibrar {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  10% { transform: translate(-1.5px, 0) rotate(-1.2deg); }
+  20% { transform: translate(1.5px, -1px) rotate(1.2deg); }
+  30% { transform: translate(-1.5px, 0) rotate(-0.8deg); }
+  40% { transform: translate(1px, 0) rotate(0.8deg); }
+  50% { transform: translate(0, 0) rotate(0); }
+}
+@keyframes t20t-fresta {
+  from { opacity: 0.12; }
+  to { opacity: 0.45; }
+}
+@keyframes t20t-fresta-aura {
+  from { opacity: 0.1; transform: scale(0.55); }
+  to { opacity: 0.35; transform: scale(0.7); }
+}
+@keyframes t20t-chamar {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+/* sem animação: o baú fechado continua na tela para o sorteado clicar */
+@media (prefers-reduced-motion: reduce) {
+  .t20t-tela.fechado .t20t-intro {
+    display: flex;
+  }
+  .t20t-tela.fechado .t20t-bau-wrap {
+    transform: none;
+  }
+  .t20t-tela.fechado .t20t-intro-chamada {
+    opacity: 1;
+  }
+}
