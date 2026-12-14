@@ -87,6 +87,7 @@ const SVG_BAU = `
   </g>
 </svg>`;
 
+
 /* -------------------------------------------- */
 /*  Utilidades                                  */
 /* -------------------------------------------- */
@@ -99,7 +100,7 @@ function el(tag, classe, html) {
 }
 
 function botao(icone, rotulo, aoClicar, { classe = "", desativado = false, titulo = "" } = {}) {
-  const b = el("button", `t20t-btn ${classe}`, `<i class="fa-solid ${icone}"></i>${rotulo ? `<span>${rotulo}</span>` : ""}`);
+  const b = el("button", `t20t-btn ${classe}`, `${icone ? `<i class="fa-solid ${icone}"></i>` : ""}${rotulo ? `<span>${rotulo}</span>` : ""}`);
   b.type = "button";
   b.disabled = desativado;
   if (titulo) b.dataset.tooltip = titulo;
@@ -111,16 +112,6 @@ function botao(icone, rotulo, aoClicar, { classe = "", desativado = false, titul
   return b;
 }
 
-const ICONES = {
-  diverso: "fa-box-open",
-  pocao: "fa-flask",
-  riqueza: "fa-gem",
-  arma: "fa-sword",
-  armadura: "fa-shield",
-  esoterico: "fa-hat-wizard",
-  acessorio: "fa-ring"
-};
-const icone = (e) => ICONES[e.categoria] ?? ICONES[e.subtipo] ?? (e.categoria === "magico" ? "fa-wand-sparkles" : "fa-box");
 const classeRaridade = (e) => (e.especifico ? "lendario" : e.categoria);
 
 function textoEspacos(e) {
@@ -130,6 +121,121 @@ function textoEspacos(e) {
 }
 
 const reduzirMovimento = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+const MOEDAS = [
+  { chave: "to", nome: "Ouro" },
+  { chave: "tp", nome: "Prata" },
+  { chave: "tc", nome: "Cobre" }
+];
+
+const valorEntrada = (e) => (e.categoria !== "escolha" && e.valor ? e.valor * (e.quantidade ?? 1) : 0);
+const ehRiqueza = (e) => e.categoria === "riqueza";
+const valorMoedas = (m) => m.tc / 10 + m.tp + m.to * 10;
+
+function temConteudo(estado) {
+  const m = estado.moedas ?? {};
+  return Boolean(m.tc || m.tp || m.to || estado.entradas?.length);
+}
+
+/* -------------------------------------------- */
+/*  Abertura (estilo videogame)                 */
+/* -------------------------------------------- */
+
+/*
+ * Fases da abertura, cada uma uma classe na raiz:
+ *   chegada  → o baú cai do alto e quica
+ *   tremor   → treme cada vez mais forte, luz vazando pelas frestas
+ *   abre     → a tampa explode, clarão na tela, raios girando, moedas e gemas saltando
+ *   revela   → a câmera "atravessa" o baú e o painel do tesouro aparece
+ * Clicar (ou Esc/Enter/Espaço) durante a abertura pula direto para o painel.
+ */
+const FASES = [
+  ["chegada", 0],
+  ["tremor", 650],
+  ["abre", 1500],
+  ["revela", 2500]
+];
+let temporizadores = [];
+
+function limparTemporizadores() {
+  temporizadores.forEach(clearTimeout);
+  temporizadores = [];
+}
+
+function iniciarAbertura(estado) {
+  const vazio = !temConteudo(estado);
+  // sem animação: painel direto, sem contagem (depois de desenhado o conteúdo)
+  if (reduzirMovimento()) return void requestAnimationFrame(() => revelar(estado, { pulou: true, contar: false }));
+  void raiz.offsetWidth; // aplica o estilo inicial antes das animações
+  for (const [fase, t] of FASES) {
+    temporizadores.push(
+      setTimeout(() => {
+        if (!raiz) return;
+        if (fase === "revela") return revelar(estado);
+        raiz.classList.add(fase);
+        if (fase === "abre" && !vazio) explosao(estado);
+      }, t)
+    );
+  }
+  const pular = (ev) => {
+    if (ev.type === "keydown" && !["Escape", "Enter", " "].includes(ev.key)) return;
+    if (!raiz || raiz.classList.contains("revela")) return;
+    ev.preventDefault();
+    revelar(estado, { pulou: true });
+  };
+  raiz.querySelector(".t20t-intro").addEventListener("pointerdown", pular);
+  document.addEventListener("keydown", pular);
+  raiz._pular = pular;
+}
+
+function revelar(estado, { pulou = false, contar = true } = {}) {
+  if (!raiz || raiz.classList.contains("revela")) return;
+  limparTemporizadores();
+  if (raiz._pular) document.removeEventListener("keydown", raiz._pular);
+  raiz.classList.add("chegada", "tremor", "abre", "revela");
+  if (pulou) raiz.classList.add("pulou");
+  // números contando quando o painel aparece
+  const atraso = pulou ? 250 : 650;
+  raiz.querySelectorAll("[data-contar]").forEach((s) => {
+    const alvo = Number(s.dataset.contar);
+    const prefixo = s.dataset.prefixo ?? "";
+    if (contar) animarNumero(s, alvo, atraso, prefixo);
+    else s.textContent = prefixo + fmt(alvo);
+  });
+}
+
+function explosao(estado) {
+  const palco = raiz.querySelector(".t20t-intro-palco");
+  const gemas = estado.entradas.some(ehRiqueza) || estado.entradas.some((e) => ["magico", "superior"].includes(e.categoria));
+  const n = 42;
+  for (let i = 0; i < n; i++) {
+    const gema = gemas && i % 4 === 0;
+    const m = el("span", gema ? "t20t-gema" : "t20t-moeda");
+    const ang = -Math.PI / 2 + (Math.random() * 2 - 1) * 1.25;
+    const forca = 220 + Math.random() * 260;
+    m.style.setProperty("--dx", `${Math.cos(ang) * forca}px`);
+    m.style.setProperty("--dy", `${Math.sin(ang) * forca}px`);
+    m.style.setProperty("--rot", `${(Math.random() * 2 - 1) * 720}deg`);
+    m.style.animationDelay = `${Math.random() * 0.25}s`;
+    if (gema) m.style.setProperty("--cor", ["#e0304a", "#3a8bff", "#3ccf7a", "#b36bff"][i % 4]);
+    palco.append(m);
+    setTimeout(() => m.remove(), 2400);
+  }
+}
+
+function animarNumero(span, alvo, atraso, prefixo = "") {
+  const inicio = performance.now() + atraso;
+  const dur = 1200;
+  const passo = (agora) => {
+    if (!span.isConnected) return;
+    const t = Math.min(1, Math.max(0, (agora - inicio) / dur));
+    span.textContent = prefixo + fmt(Math.round(alvo * (1 - Math.pow(1 - t, 3))));
+    if (t < 1) requestAnimationFrame(passo);
+    else span.textContent = prefixo + fmt(alvo);
+  };
+  span.textContent = prefixo + "0";
+  requestAnimationFrame(passo);
+}
 
 /* -------------------------------------------- */
 /*  Construção                                  */
@@ -141,117 +247,169 @@ function construir(estado) {
   const vazio = !temConteudo(estado);
   raiz.classList.toggle("vazio", vazio);
 
-  const palco = el("div", "t20t-palco");
-
-  const cab = el("header", "t20t-cabecalho");
-  cab.append(
-    el("h1", "t20t-titulo", vazio ? "Nada de valor..." : "Tesouro encontrado!"),
-    el("p", "t20t-subtitulo", `ND ${estado.nd} · Tesouro ${ROTULO_TESOURO[estado.tipo] ?? estado.tipo}`)
-  );
-
-  const area = el("div", "t20t-bau-area");
-  area.append(el("div", "t20t-raios"), el("div", "t20t-bau-wrap", SVG_BAU));
+  // abertura
+  const intro = el("div", "t20t-intro");
+  const palco = el("div", "t20t-intro-palco");
+  palco.append(el("div", "t20t-raios"), el("div", "t20t-aura"), el("div", "t20t-bau-wrap", SVG_BAU), el("div", "t20t-impacto"));
   const brilhos = el("div", "t20t-brilhos");
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
     const s = el("span", "t20t-brilho", "✦");
-    s.style.left = `${8 + Math.random() * 84}%`;
+    s.style.left = `${6 + Math.random() * 88}%`;
     s.style.top = `${4 + Math.random() * 70}%`;
-    s.style.animationDelay = `${1.6 + Math.random() * 2.5}s`;
-    s.style.fontSize = `${10 + Math.random() * 14}px`;
+    s.style.animationDelay = `${Math.random() * 1.6}s`;
+    s.style.fontSize = `${10 + Math.random() * 16}px`;
     brilhos.append(s);
   }
-  area.append(brilhos);
+  palco.append(brilhos);
+  intro.append(
+    palco,
+    el("div", "t20t-intro-texto", vazio ? "Nada de valor..." : "Tesouro!"),
+    el("div", "t20t-intro-dica", "Clique para pular")
+  );
 
-  const painel = el("section", "t20t-painel");
-  painel.append(el("div", "t20t-moedas"), el("div", "t20t-aviso"), el("ol", "t20t-lista"), el("details", "t20t-log"));
+  // painel
+  const cartao = el("div", "t20t-cartao");
+  cartao.setAttribute("role", "dialog");
+  cartao.setAttribute("aria-label", vazio ? "Nada de valor" : "Tesouro encontrado");
 
-  const barra = el("footer", "t20t-barra");
+  const hero = el("header", "t20t-hero");
+  hero.append(
+    el("div", "t20t-sobretitulo", "Sorteio de tesouros"),
+    el("h1", "t20t-titulo", vazio ? "Nada de valor..." : "Tesouro encontrado!"),
+    el("p", "t20t-subtitulo", vazio ? "Nenhuma rolagem resultou em tesouro." : "Confira as riquezas e os itens antes de distribuí-los."),
+    el("div", "t20t-chip", `ND ${A.esc(estado.nd)} · Tesouro ${A.esc(ROTULO_TESOURO[estado.tipo] ?? estado.tipo)}`)
+  );
 
-  palco.append(cab, area, painel, barra);
-  raiz.append(palco);
+  const corpo = el("div", "t20t-miolo");
+  const resumo = el("div", "t20t-resumo");
+  resumo.append(
+    el("div", "t20t-resumo-titulo", `<h2>Resultado do sorteio</h2><p>Tabela Tesouro por ND</p>`),
+    el("div", "t20t-valor-total")
+  );
+  const cartoes = el("div", "t20t-cartoes");
+  cartoes.append(cartaoSecao("riquezas", "01", "Riquezas sorteadas"), cartaoSecao("itens", "02", "Itens sorteados"));
+
+  corpo.append(
+    resumo,
+    el("div", "t20t-aviso"),
+    cartoes,
+    el("section", "t20t-detalhes t20t-bloco"),
+    el("div", "t20t-conversoes"),
+    el("footer", "t20t-barra")
+  );
+  cartao.append(hero, corpo);
+
+  raiz.append(intro, cartao);
   document.body.append(raiz);
-
-  if (!reduzirMovimento()) {
-    void raiz.offsetWidth; // força o estilo inicial antes de iniciar as animações
-    raiz.classList.add("abrindo");
-    if (!vazio) setTimeout(() => chuvaDeMoedas(area, estado), 1300);
-  } else raiz.classList.add("abrindo", "sem-animacao");
+  iniciarAbertura(estado);
 }
 
-function temConteudo(estado) {
-  const m = estado.moedas ?? {};
-  return Boolean(m.tc || m.tp || m.to || estado.entradas?.length);
-}
-
-function chuvaDeMoedas(area, estado) {
-  if (!raiz) return;
-  const gemas = estado.entradas.some((e) => e.categoria === "riqueza");
-  const n = 30;
-  for (let i = 0; i < n; i++) {
-    const gema = gemas && i % 4 === 0;
-    const m = el("span", gema ? "t20t-gema" : "t20t-moeda");
-    m.style.setProperty("--dx", `${(Math.random() * 2 - 1) * 260}px`);
-    m.style.setProperty("--dy", `${-120 - Math.random() * 170}px`);
-    m.style.setProperty("--rot", `${(Math.random() * 2 - 1) * 540}deg`);
-    m.style.animationDelay = `${Math.random() * 0.35}s`;
-    if (gema) m.style.setProperty("--cor", ["#e0304a", "#3a8bff", "#3ccf7a", "#b36bff"][i % 4]);
-    area.append(m);
-    setTimeout(() => m.remove(), 2600);
-  }
+function cartaoSecao(tipo, numero, titulo) {
+  const s = el("section", `t20t-secao t20t-bloco t20t-secao-${tipo}`);
+  s.append(
+    el("div", "t20t-secao-cab", `<span class="numero">${numero}</span><h3>${titulo}</h3><span class="t20t-secao-total"></span>`),
+    el("div", "t20t-secao-conteudo")
+  );
+  return s;
 }
 
 /* -------------------------------------------- */
 /*  Conteúdo                                    */
 /* -------------------------------------------- */
 
-function animarNumero(span, alvo, atraso) {
-  const inicio = performance.now() + atraso;
-  const dur = 1100;
-  const passo = (agora) => {
-    if (!span.isConnected) return;
-    const t = Math.min(1, Math.max(0, (agora - inicio) / dur));
-    span.textContent = fmt(Math.round(alvo * (1 - Math.pow(1 - t, 3))));
-    if (t < 1) requestAnimationFrame(passo);
-  };
-  span.textContent = "0";
-  requestAnimationFrame(passo);
+function contador(valor, primeira, prefixo = "") {
+  const s = el("span", "t20t-num", prefixo + fmt(valor));
+  if (primeira && valor) {
+    s.dataset.contar = valor;
+    s.dataset.prefixo = prefixo;
+    s.textContent = prefixo + "0";
+  }
+  return s;
 }
 
-function desenharMoedas(estado, primeira) {
-  const caixa = raiz.querySelector(".t20t-moedas");
-  caixa.replaceChildren();
+function desenharResumo(estado, primeira) {
+  const caixa = raiz.querySelector(".t20t-valor-total");
+  caixa.replaceChildren(el("span", "rotulo", "Valor estimado"), contador(valorTotal(estado), primeira, "T$ "));
+}
+
+function desenharRiquezas(estado, primeira) {
+  const secao = raiz.querySelector(".t20t-secao-riquezas");
   const m = estado.moedas;
+  const riquezas = estado.entradas.filter(ehRiqueza);
+  const total = valorMoedas(m) + riquezas.reduce((s, e) => s + valorEntrada(e), 0);
+  secao.querySelector(".t20t-secao-total").replaceChildren(contador(total, primeira, "T$ "));
+
+  const conteudo = secao.querySelector(".t20t-secao-conteudo");
+  conteudo.replaceChildren();
   const gm = game.user.isGM;
-  for (const chave of ["to", "tp", "tc"]) {
-    const pilula = el("div", `t20t-moeda-pilula ${chave}`);
-    pilula.append(el("i", `fa-solid fa-coins`));
+  const moedas = el("div", "t20t-moedas");
+  for (const { chave, nome } of MOEDAS) {
+    const tile = el("div", `t20t-moeda-tile ${chave}${m[chave] ? " tem" : ""}`);
+    const linha = el("div", "t20t-moeda-valor");
     if (gm && editando && !estado.distribuido) {
       const inp = el("input");
       inp.type = "number";
       inp.min = "0";
       inp.step = "1";
       inp.value = m[chave];
+      inp.setAttribute("aria-label", `${nome} (${SIMBOLO[chave]})`);
       inp.addEventListener("change", () => A.definirMoeda(chave, inp.value));
-      pilula.append(inp);
-    } else {
-      const v = el("span", "valor", fmt(m[chave]));
-      pilula.append(v);
-      if (primeira && m[chave]) animarNumero(v, m[chave], 1700);
-    }
-    pilula.append(el("span", "simbolo", SIMBOLO[chave]));
-    caixa.append(pilula);
+      linha.append(inp);
+    } else linha.append(contador(m[chave], primeira));
+    linha.append(el("span", "simbolo", SIMBOLO[chave]));
+    tile.append(linha, el("div", "t20t-moeda-nome", nome));
+    moedas.append(tile);
   }
-  caixa.append(el("div", "t20t-total", `Valor estimado: <strong>T$ ${fmt(valorTotal(estado))}</strong>`));
+  conteudo.append(moedas);
+
+  if (riquezas.length) {
+    const lista = el("ol", "t20t-lista");
+    riquezas.forEach((e, i) => lista.append(marcarEntrada(linhaEntrada(e), e, i, primeira)));
+    conteudo.append(lista);
+  } else conteudo.append(el("p", "t20t-nota", "Nenhuma riqueza adicional sorteada."));
+}
+
+function desenharItens(estado, primeira) {
+  const secao = raiz.querySelector(".t20t-secao-itens");
+  const itens = estado.entradas.filter((e) => !ehRiqueza(e));
+  const total = itens.reduce((s, e) => s + valorEntrada(e), 0);
+  secao.querySelector(".t20t-secao-total").replaceChildren(contador(total, primeira, "T$ "));
+
+  const conteudo = secao.querySelector(".t20t-secao-conteudo");
+  conteudo.replaceChildren();
+  if (!itens.length) {
+    conteudo.append(el("p", "t20t-nota", "Nenhum item sorteado."));
+    return;
+  }
+  const lista = el("ol", "t20t-lista");
+  const base = estado.entradas.filter(ehRiqueza).length;
+  itens.forEach((e, i) => {
+    const li = e.categoria === "escolha" ? linhaEscolha(e) : linhaEntrada(e);
+    lista.append(marcarEntrada(li, e, base + i, primeira));
+  });
+  const qtd = itens.reduce((s, e) => s + (e.categoria === "escolha" ? 1 : e.quantidade ?? 1), 0);
+  conteudo.append(lista, el("p", "t20t-nota", `${qtd} ${qtd === 1 ? "item sorteado" : "itens sorteados"}`));
+}
+
+/** Entrada nova: anima a chegada (no primeiro desenho, em sequência, como um "loot drop"). */
+function marcarEntrada(li, e, ordem, primeira) {
+  if (!vistos.has(e.id)) {
+    li.classList.add("entrando");
+    li.style.setProperty("--atraso", primeira ? `${1.05 + ordem * 0.16}s` : "0s");
+    vistos.add(e.id);
+  }
+  return li;
 }
 
 function linhaEntrada(e, { acoes = true } = {}) {
   const li = el("li", `t20t-item cat-${classeRaridade(e)}`);
   li.dataset.id = e.id;
 
-  const ic = el("div", "t20t-item-icone", `<i class="fa-solid ${icone(e)}"></i>`);
+  const qtd = el("div", "t20t-item-qtd", `${fmt(e.quantidade ?? 1)}×`);
+  qtd.dataset.tooltip = CATEGORIA_ROTULO[classeRaridade(e)] ?? "";
   const txt = el("div", "t20t-item-texto");
-  txt.append(el("div", "t20t-item-nome", `${A.esc(e.nome)}${e.quantidade > 1 ? ` <span class="qtd">×${e.quantidade}</span>` : ""}`));
-  const sub = [A.esc(e.rotulo ?? ""), e.ref ? `<span class="ref">${A.esc(e.ref)}</span>` : ""].filter(Boolean).join(" · ");
+  txt.append(el("div", "t20t-item-nome", A.esc(e.nome)));
+  const sub = [A.esc(e.rotulo ?? ""), e.ref ? A.esc(e.ref) : ""].filter(Boolean).join(" · ");
   if (sub) txt.append(el("div", "t20t-item-rotulo", sub));
   if (e.detalhes?.length) txt.append(el("div", "t20t-item-detalhes", e.detalhes.map((d) => `<span>${A.esc(d)}</span>`).join("")));
 
@@ -260,13 +418,20 @@ function linhaEntrada(e, { acoes = true } = {}) {
   const esp = textoEspacos(e);
   if (esp) dir.append(el("small", null, esp));
 
-  li.append(ic, txt, dir);
+  li.append(qtd, txt, dir);
 
   if (e.rolagens?.length) {
-    const rol = el("ul", "t20t-item-rolagens", e.rolagens.map((r) => `<li>${A.esc(r)}</li>`).join(""));
-    li.append(rol);
+    li.append(el("ul", "t20t-item-rolagens", e.rolagens.map((r) => `<li>${A.esc(r)}</li>`).join("")));
     li.classList.add("expansivel");
-    li.addEventListener("click", () => li.classList.toggle("expandido"));
+    li.tabIndex = 0;
+    const alternar = () => li.classList.toggle("expandido");
+    li.addEventListener("click", alternar);
+    li.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        alternar();
+      }
+    });
   }
 
   const estado = A.estadoAtual();
@@ -281,14 +446,24 @@ function linhaEntrada(e, { acoes = true } = {}) {
   return li;
 }
 
+const CATEGORIA_ROTULO = {
+  diverso: "Item diverso",
+  equipamento: "Equipamento",
+  pocao: "Poção",
+  superior: "Item superior",
+  magico: "Item mágico",
+  lendario: "Item mágico específico",
+  riqueza: "Riqueza"
+};
+
 function linhaEscolha(e) {
   const li = el("li", "t20t-item t20t-escolha");
   li.dataset.id = e.id;
-  li.append(el("div", "t20t-escolha-titulo", `<i class="fa-solid fa-dice-two"></i> 2D — escolha um: <small>${A.esc(e.rolagens?.[0] ?? "")}</small>`));
+  li.append(el("div", "t20t-escolha-titulo", `<i class="fa-solid fa-dice-two"></i> 2D — escolha um <small>${A.esc(e.rolagens?.[0] ?? "")}</small>`));
   const grade = el("div", "t20t-escolha-opcoes");
   e.opcoes.forEach((op, i) => {
     const caixa = el("div", "t20t-opcao");
-    const lista = el("ol", "t20t-lista-interna");
+    const lista = el("ol", "t20t-lista");
     lista.append(linhaEntrada(op, { acoes: false }));
     caixa.append(lista);
     if (game.user.isGM && !A.estadoAtual().distribuido) caixa.append(botao("fa-hand-pointer", "Escolher", () => A.escolher(e.id, i), { classe: "primario" }));
@@ -303,78 +478,119 @@ function linhaEscolha(e) {
   return li;
 }
 
-function desenharLista(estado, primeira) {
-  const lista = raiz.querySelector(".t20t-lista");
-  lista.replaceChildren();
-  let ordem = 0;
-  for (const e of estado.entradas) {
-    const li = e.categoria === "escolha" ? linhaEscolha(e) : linhaEntrada(e);
-    if (!vistos.has(e.id)) {
-      li.classList.add("entrando");
-      li.style.animationDelay = primeira ? `${1.9 + ordem++ * 0.13}s` : "0s";
-      vistos.add(e.id);
-    }
-    lista.append(li);
-  }
-  if (!estado.entradas.length) {
-    lista.append(el("li", "t20t-vazio", temConteudo(estado) ? "Apenas moedas." : "O baú está vazio. Nenhuma rolagem resultou em tesouro."));
-  }
-
+function desenharAviso(estado) {
   const aviso = raiz.querySelector(".t20t-aviso");
   aviso.replaceChildren();
   if (estado.distribuido) aviso.append(el("div", "t20t-faixa ok", `<i class="fa-solid fa-check"></i> Tesouro distribuído`));
   else if (estado.entradas.some((e) => e.categoria === "escolha")) {
-    aviso.append(
-      el("div", "t20t-faixa", `<i class="fa-solid fa-circle-info"></i> Há itens com <strong>2D</strong>: os jogadores escolhem uma das opções.`)
-    );
+    aviso.append(el("div", "t20t-faixa", `<i class="fa-solid fa-circle-info"></i> Há itens com <strong>2D</strong>: os jogadores escolhem uma das opções.`));
   }
+}
 
-  const log = raiz.querySelector(".t20t-log");
-  log.innerHTML = `<summary><i class="fa-solid fa-dice-d20"></i> Rolagens na tabela "Tesouro por ND"</summary>
-    <ul>${(estado.log ?? []).map((l) => `<li>${A.esc(l)}</li>`).join("")}</ul>
-    <p class="fonte">Clique em um item para ver as rolagens dele.</p>`;
+/**
+ * Agrupa o log da tabela "Tesouro por ND" em blocos: "Dinheiro: d% 41 → ..." abre um bloco,
+ * as linhas recuadas seguintes são o detalhe; "— Rolagem 2 de 2 —" separa as rolagens do dobro.
+ */
+function blocosDoLog(log = []) {
+  const blocos = [];
+  let rodada = null;
+  for (const linha of log) {
+    const sep = /^—\s*(.+?)\s*—$/.exec(linha);
+    if (sep) {
+      rodada = sep[1];
+      continue;
+    }
+    const cab = /^(\S[^:]*):\s*(d%\s*\d+)\s*→\s*(.*)$/.exec(linha);
+    if (cab) blocos.push({ tipo: cab[1], dado: cab[2], resultado: cab[3], linhas: [], rodada });
+    else if (blocos.length) blocos.at(-1).linhas.push(linha.trim());
+    else blocos.push({ tipo: "", dado: "", resultado: linha, linhas: [], rodada });
+  }
+  return blocos;
+}
+
+function desenharDetalhes(estado) {
+  const secao = raiz.querySelector(".t20t-detalhes");
+  secao.replaceChildren();
+  secao.append(el("div", "t20t-detalhes-cab", `<h3>Detalhes das rolagens</h3><span>Tesouro por ND</span>`));
+  const grade = el("div", "t20t-detalhes-grade");
+  const blocos = blocosDoLog(estado.log);
+  for (const b of blocos) {
+    const col = el("div", "t20t-rolagem");
+    const titulo = [b.rodada, b.tipo].filter(Boolean).join(" · ");
+    col.append(el("div", "t20t-rolagem-cab", `${A.esc(titulo)}${b.dado ? ` · <span class="dado">${A.esc(b.dado)}</span>` : ""}`));
+    col.append(el("div", "t20t-rolagem-res", A.esc(b.resultado)));
+    for (const l of b.linhas) col.append(el("div", "t20t-rolagem-det", `→ ${A.esc(l)}`));
+    grade.append(col);
+  }
+  if (!blocos.length) grade.append(el("p", "t20t-nota", "Sem rolagens registradas."));
+  secao.append(grade, el("p", "t20t-nota", "Clique em um item para ver as rolagens dele."));
+}
+
+function desenharConversoes(estado) {
+  const caixa = raiz.querySelector(".t20t-conversoes");
+  caixa.replaceChildren();
+  if (!game.user.isGM) return caixa.classList.add("oculto");
+  const fechado = estado.distribuido;
+  const temRiquezas = estado.entradas.some(ehRiqueza);
+  const botoes = el("div", "t20t-conversoes-botoes");
+  botoes.append(
+    botao("", "T$ → TO", () => A.tpParaTO(), { desativado: fechado || estado.moedas.tp < 10, titulo: "Converte cada 10 T$ em 1 TO" }),
+    botao("", "TC → T$", () => A.tcParaTP(), { desativado: fechado || estado.moedas.tc < 10, titulo: "Converte cada 10 TC em 1 T$" }),
+    botao("", "Riquezas → moedas", () => A.riquezasEmMoedas(), {
+      desativado: fechado || !temRiquezas,
+      titulo: "Vende todas as riquezas pelo valor e soma às moedas"
+    })
+  );
+  caixa.append(el("span", "rotulo", "Conversões"), botoes);
 }
 
 function desenharBarra(estado) {
   const barra = raiz.querySelector(".t20t-barra");
   barra.replaceChildren();
+  const esq = el("div", "t20t-barra-grupo");
+  const dir = el("div", "t20t-barra-grupo");
+  barra.append(esq, dir);
   if (!game.user.isGM) {
-    barra.append(botao("fa-xmark", "Fechar", () => fecharLocal()));
+    dir.append(botao("", "Fechar", () => fecharLocal()));
     return;
   }
   const fechado = estado.distribuido;
-  const temRiquezas = estado.entradas.some((e) => e.categoria === "riqueza");
   const pendente = estado.entradas.some((e) => e.categoria === "escolha");
 
-  barra.append(
-    botao(editando ? "fa-check" : "fa-pen-to-square", editando ? "Concluir" : "Personalizar", () => {
+  esq.append(
+    botao("", "Novo sorteio", () => A.gerarEMostrar({ nd: estado.nd, tipo: estado.tipo }), {
+      titulo: `Sorteia outro tesouro (ND ${estado.nd}, ${ROTULO_TESOURO[estado.tipo] ?? estado.tipo})`
+    }),
+    botao(editando ? "fa-check" : "", editando ? "Concluir" : "Personalizar", () => {
       editando = !editando;
       atualizar(A.estadoAtual());
     }, { desativado: fechado, classe: editando ? "ativo" : "" })
   );
-  if (editando) barra.append(botao("fa-plus", "Adicionar item", () => A.adicionarEntrada(), { desativado: fechado }));
-  barra.append(
-    botao("fa-arrow-right-arrow-left", "T$ → TO", () => A.tpParaTO(), { desativado: fechado || estado.moedas.tp < 10, titulo: "Converte cada 10 T$ em 1 TO" }),
-    botao("fa-arrow-right-arrow-left", "TC → T$", () => A.tcParaTP(), { desativado: fechado || estado.moedas.tc < 10, titulo: "Converte cada 10 TC em 1 T$" }),
-    botao("fa-gem", "Riquezas → moedas", () => A.riquezasEmMoedas(), {
-      desativado: fechado || !temRiquezas,
-      titulo: "Vende todas as riquezas pelo valor e soma às moedas"
-    }),
-    botao("fa-people-group", "Distribuir", () => A.abrirDistribuicao(), {
+  if (editando) esq.append(botao("fa-plus", "Adicionar item", () => A.adicionarEntrada(), { desativado: fechado }));
+  dir.append(
+    botao("", "Fechar", () => A.fecharTesouro(), { titulo: "Fecha a tela para todos" }),
+    botao("", "Distribuir tesouro", () => A.abrirDistribuicao(), {
       classe: "primario",
       desativado: fechado || pendente || !temConteudo(estado),
       titulo: pendente ? "Resolva as escolhas 2D primeiro" : "Dividir entre os jogadores"
-    }),
-    botao("fa-xmark", "Fechar", () => A.fecharTesouro(), { titulo: "Fecha a tela para todos" })
+    })
   );
 }
 
 function atualizar(estado, primeira = false) {
   if (!raiz) return;
   raiz.classList.toggle("editando", editando && game.user.isGM);
-  desenharMoedas(estado, primeira);
-  desenharLista(estado, primeira);
+  desenharResumo(estado, primeira);
+  desenharAviso(estado);
+  desenharRiquezas(estado, primeira);
+  desenharItens(estado, primeira);
+  desenharDetalhes(estado);
+  desenharConversoes(estado);
   desenharBarra(estado);
+  // atualização depois da abertura (ex.: o mestre personalizou): sem contagem
+  if (!primeira && raiz.classList.contains("revela")) {
+    raiz.querySelectorAll("[data-contar]").forEach((s) => (s.textContent = (s.dataset.prefixo ?? "") + fmt(Number(s.dataset.contar))));
+  }
 }
 
 /* -------------------------------------------- */
@@ -382,6 +598,8 @@ function atualizar(estado, primeira = false) {
 /* -------------------------------------------- */
 
 function destruir() {
+  limparTemporizadores();
+  if (raiz?._pular) document.removeEventListener("keydown", raiz._pular);
   raiz?.remove();
   raiz = null;
   idMostrado = null;
@@ -390,7 +608,9 @@ function destruir() {
 function fecharLocal() {
   fechadoLocal = idMostrado;
   if (!raiz) return;
+  limparTemporizadores();
   const r = raiz;
+  if (r._pular) document.removeEventListener("keydown", r._pular);
   raiz = null;
   idMostrado = null;
   r.classList.add("saindo");

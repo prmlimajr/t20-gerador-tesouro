@@ -2,7 +2,7 @@
   "id": "t20-gerador-tesouro",
   "title": "T20 — Gerador de Tesouros",
   "description": "Gera tesouros aleatórios seguindo a planilha de geração de tesouros de Tormenta20 (Tesouro por ND, riquezas, itens diversos, equipamentos, poções, superiores e mágicos). Abre um baú animado ao fim do combate, permite personalizar, converter moedas e distribuir entre os jogadores.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "authors": [
     {
       "name": "Paulo Lima"
