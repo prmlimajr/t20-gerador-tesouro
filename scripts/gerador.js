@@ -511,6 +511,9 @@ export function converterRiquezas(estado, id = null) {
   estado.entradas = estado.entradas.filter((e) => {
     if (e.categoria !== "riqueza" || (id && e.id !== id)) return true;
     total += e.valor ?? 0;
+    // lembra quanto da rolagem virou moeda: rerrolar a rolagem desconta também esse valor
+    const bloco = e.bloco && estado.blocos?.find((b) => b.id === e.bloco);
+    if (bloco) bloco.convertido = (bloco.convertido ?? 0) + (e.valor ?? 0);
     return false;
   });
   somarTibares(estado.moedas, total);

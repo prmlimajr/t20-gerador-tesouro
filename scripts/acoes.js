@@ -162,6 +162,19 @@ export const resortearAbridor = () =>
 /*  Rerrolar uma rolagem da tabela              */
 /* -------------------------------------------- */
 
+/**
+ * Tira um valor (em TC) das moedas do tesouro. Funciona mesmo se o mestre já converteu moedas
+ * (T$ → TO, TC → T$, riquezas → moedas): o que sobra mantém o máximo possível de TO, depois
+ * de T$; o troco fica em T$ e TC.
+ */
+function tirarValor(moedas, valorTC) {
+  const resto = Math.max(0, emTC(moedas) - valorTC);
+  const to = Math.min(Math.floor(Number(moedas.to) || 0), Math.floor(resto / 100));
+  const r1 = resto - to * 100;
+  const tp = Math.floor(r1 / 10);
+  Object.assign(moedas, { to, tp, tc: r1 - tp * 10 });
+}
+
 /** Mestre: libera uma rolagem (Dinheiro ou Itens) para um jogador rolar de novo. */
 export const liberarRerrolagem = (blocoId, userId) =>
   alterar((e) => {
@@ -189,8 +202,8 @@ export const rerrolarBloco = (blocoId, userId) =>
     await carregarTabelas();
     const antigo = e.blocos[i];
 
-    // desfaz a rolagem antiga
-    for (const k of ["tc", "tp", "to"]) e.moedas[k] = Math.max(0, (Number(e.moedas[k]) || 0) - (Number(antigo.moedas?.[k]) || 0));
+    // desfaz a rolagem antiga: as moedas que ela deu e as riquezas dela que viraram moeda
+    tirarValor(e.moedas, emTC(antigo.moedas ?? {}) + Math.round((antigo.convertido ?? 0) * 10));
     const posicao = e.entradas.findIndex((x) => x.bloco === blocoId);
     for (const x of e.entradas) if (x.bloco === blocoId) delete e.pedidos?.[x.id];
     e.entradas = e.entradas.filter((x) => x.bloco !== blocoId);
