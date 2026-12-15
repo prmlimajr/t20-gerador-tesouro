@@ -255,16 +255,37 @@ async function anexarUuids(estado) {
 /** Custo das melhorias de um item superior, pelo número de melhorias (Tormenta20). */
 export const CUSTO_MELHORIAS = { 1: 300, 2: 3000, 3: 9000, 4: 18000 };
 
+/** Custo dos encantos de um item mágico, pelo número de encantos (Tormenta20). */
+export const CUSTO_ENCANTOS = { 1: 18000, 2: 36000, 3: 72000 };
+
+/** Quantos encantos (ou melhorias) o item tem; um que "conta como dois" conta como dois. */
+function contarExtras(e) {
+  if (e.categoria === "superior") return Number(e.gerador?.melhorias ?? e.detalhes?.length ?? 0);
+  if (e.categoria !== "magico" || e.subtipo === "acessorio" || e.especifico) return 0;
+  const porCategoria = { menor: 1, medio: 2, maior: 3 }[e.gerador?.categoria];
+  return porCategoria ?? (e.detalhes ?? []).reduce((s, d) => s + (/inclui pré-requisito/.test(d) ? 2 : 1), 0);
+}
+
+/** Custo extra do item: melhorias (superior) ou encantos (mágico). */
+export function custoExtra(e) {
+  const n = contarExtras(e);
+  if (!n) return 0;
+  if (e.categoria === "superior") return CUSTO_MELHORIAS[Math.min(n, 4)] ?? 0;
+  return CUSTO_ENCANTOS[Math.min(n, 3)] ?? 0;
+}
+
+/** Item mágico de armas/armaduras/esotéricos (com encantos), cujo preço é base + encantos. */
+const comEncantos = (e) => e.categoria === "magico" && e.subtipo !== "acessorio" && !e.especifico;
+
 /**
- * Equipamentos e itens superiores não têm preço nas tabelas: o preço base vem da ficha do item
- * no compêndio. Superiores somam o custo das melhorias. Valor editado pelo mestre não é mexido.
+ * Equipamentos, itens superiores e mágicos não têm preço nas tabelas: o preço base vem da ficha do
+ * item no compêndio. Superiores somam o custo das melhorias; mágicos, o dos encantos. Valor editado pelo mestre não é mexido.
  */
 function definirValor(e, preco) {
-  if (!["equipamento", "superior"].includes(e.categoria)) return;
+  if (!["equipamento", "superior"].includes(e.categoria) && !comEncantos(e)) return;
   if (e.editado && !e.valorAuto) return;
   e.precoBase = Number.isFinite(Number(preco)) && preco != null ? Number(preco) : null;
-  const melhorias = e.categoria === "superior" ? Number(e.gerador?.melhorias ?? e.detalhes?.length ?? 0) : 0;
-  const extra = CUSTO_MELHORIAS[Math.min(melhorias, 4)] ?? 0;
+  const extra = custoExtra(e);
   if (e.precoBase == null && !extra) return;
   e.valor = (e.precoBase ?? 0) + extra;
   e.valorAuto = true;
@@ -594,8 +615,8 @@ async function dadosDoItem(ent, estado) {
         foundry.utils.setProperty(dados, "system.description.value", descricao + antiga);
       }
       if (ent.quantidade > 1) foundry.utils.setProperty(dados, "system.qtd", ent.quantidade);
-      // item superior: o preço na ficha inclui as melhorias
-      if (ent.categoria === "superior" && ent.valor != null) foundry.utils.setProperty(dados, "system.preco", ent.valor);
+      // item superior/mágico: o preço na ficha inclui as melhorias ou os encantos
+      if ((ent.categoria === "superior" || comEncantos(ent)) && ent.valor != null) foundry.utils.setProperty(dados, "system.preco", ent.valor);
     }
   }
   if (!dados) {
