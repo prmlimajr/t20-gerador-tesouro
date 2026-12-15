@@ -543,6 +543,11 @@ function linhaEntrada(e, { acoes = true } = {}) {
 
   const dir = el("div", "t20t-item-valor");
   if (e.valor != null) dir.append(el("strong", null, `T$ ${fmt(e.valor * (e.quantidade ?? 1))}`));
+  // superior: mostra de onde vem o valor (item + melhorias)
+  if (e.categoria === "superior" && e.valorAuto && e.valor != null) {
+    const extra = e.valor - (e.precoBase ?? 0);
+    dir.append(el("small", "t20t-item-composicao", e.precoBase != null ? `item T$ ${fmt(e.precoBase)} + melhorias T$ ${fmt(extra)}` : `só melhorias (preço do item não encontrado)`));
+  }
   const esp = textoEspacos(e);
   if (esp) dir.append(el("small", null, esp));
 

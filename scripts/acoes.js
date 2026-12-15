@@ -246,8 +246,28 @@ async function anexarUuids(estado) {
   const idx = await indice();
   for (const e of pendentes) {
     e.uuidDe = e.base ?? e.nome;
-    e.uuid = idx.get(normalizar(e.uuidDe)) ?? null;
+    const achado = idx.get(normalizar(e.uuidDe));
+    e.uuid = achado?.uuid ?? null;
+    definirValor(e, achado?.preco ?? null);
   }
+}
+
+/** Custo das melhorias de um item superior, pelo número de melhorias (Tormenta20). */
+export const CUSTO_MELHORIAS = { 1: 300, 2: 3000, 3: 9000, 4: 18000 };
+
+/**
+ * Equipamentos e itens superiores não têm preço nas tabelas: o preço base vem da ficha do item
+ * no compêndio. Superiores somam o custo das melhorias. Valor editado pelo mestre não é mexido.
+ */
+function definirValor(e, preco) {
+  if (!["equipamento", "superior"].includes(e.categoria)) return;
+  if (e.editado && !e.valorAuto) return;
+  e.precoBase = Number.isFinite(Number(preco)) && preco != null ? Number(preco) : null;
+  const melhorias = e.categoria === "superior" ? Number(e.gerador?.melhorias ?? e.detalhes?.length ?? 0) : 0;
+  const extra = CUSTO_MELHORIAS[Math.min(melhorias, 4)] ?? 0;
+  if (e.precoBase == null && !extra) return;
+  e.valor = (e.precoBase ?? 0) + extra;
+  e.valorAuto = true;
 }
 
 /** Abre a ficha do item (compêndio ou mundo); sem ficha, mostra o que o sorteio informa. */
@@ -484,7 +504,9 @@ export async function editarEntrada(id) {
     const alvo = e.entradas.find((x) => x.id === id);
     if (!alvo) return false;
     const mudouNome = alvo.nome !== dados.nome;
-    Object.assign(alvo, dados, { editado: true });
+    // valor digitado pelo mestre fica; em branco, o valor volta a ser calculado pelo compêndio
+    Object.assign(alvo, dados, { editado: true, valorAuto: dados.valor == null });
+    if (dados.valor == null) delete alvo.uuidDe;
     if (mudouNome) alvo.base = dados.nome;
     if (alvo.categoria !== ent.categoria) delete alvo.gerador;
   });
@@ -494,7 +516,14 @@ export async function adicionarEntrada() {
   const dados = await dialogoItem("Adicionar item ao tesouro", {});
   if (!dados || typeof dados !== "object" || !dados.nome) return;
   await alterar((e) => {
-    e.entradas.push({ id: foundry.utils.randomID(), ...dados, base: dados.nome, rolagens: ["Adicionado pelo mestre"], editado: true });
+    e.entradas.push({
+      id: foundry.utils.randomID(),
+      ...dados,
+      base: dados.nome,
+      rolagens: ["Adicionado pelo mestre"],
+      editado: true,
+      valorAuto: dados.valor == null
+    });
   });
 }
 
@@ -520,9 +549,9 @@ async function indice() {
     .sort((a, b) => (b.metadata.packageType === "system") - (a.metadata.packageType === "system"));
   for (const p of packs) {
     try {
-      for (const e of await p.getIndex()) {
+      for (const e of await p.getIndex({ fields: ["system.preco"] })) {
         const k = normalizar(e.name);
-        if (!indiceItens.has(k)) indiceItens.set(k, e.uuid ?? `Compendium.${p.collection}.${e._id}`);
+        if (!indiceItens.has(k)) indiceItens.set(k, { uuid: e.uuid ?? `Compendium.${p.collection}.${e._id}`, preco: e.system?.preco ?? null });
       }
     } catch (err) {
       console.warn(`${MODULE_ID} | não foi possível ler o compêndio ${p.collection}`, err);
@@ -530,7 +559,7 @@ async function indice() {
   }
   for (const it of game.items) {
     const k = normalizar(it.name);
-    if (!indiceItens.has(k)) indiceItens.set(k, it.uuid);
+    if (!indiceItens.has(k)) indiceItens.set(k, { uuid: it.uuid, preco: it.system?.preco ?? null });
   }
   return indiceItens;
 }
@@ -554,7 +583,7 @@ async function dadosDoItem(ent, estado) {
 
   let dados = null;
   if (ent.categoria !== "riqueza") {
-    const uuid = (await indice()).get(normalizar(ent.base ?? ent.nome));
+    const uuid = (await indice()).get(normalizar(ent.base ?? ent.nome))?.uuid;
     const doc = uuid ? await fromUuid(uuid) : null;
     if (doc) {
       dados = doc.toObject();
@@ -565,6 +594,8 @@ async function dadosDoItem(ent, estado) {
         foundry.utils.setProperty(dados, "system.description.value", descricao + antiga);
       }
       if (ent.quantidade > 1) foundry.utils.setProperty(dados, "system.qtd", ent.quantidade);
+      // item superior: o preço na ficha inclui as melhorias
+      if (ent.categoria === "superior" && ent.valor != null) foundry.utils.setProperty(dados, "system.preco", ent.valor);
     }
   }
   if (!dados) {
