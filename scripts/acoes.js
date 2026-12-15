@@ -146,7 +146,7 @@ export const abrirBau = (userId = game.user.id) =>
     if (!u || (!u.isGM && userId !== e.abridor)) return false;
     await carregarTabelas();
     const g = gerarTesouro({ nd: e.nd, tipo: e.tipo });
-    Object.assign(e, { fase: "aberto", abertoPor: u.name, moedas: g.moedas, entradas: g.entradas, log: g.log, pedidos: {} });
+    Object.assign(e, { fase: "aberto", abertoPor: u.name, moedas: g.moedas, entradas: g.entradas, blocos: g.blocos, log: g.log, pedidos: {}, rerrolagens: {} });
   });
 
 /** Sorteia outro jogador para abrir o baú (ex.: o sorteado saiu). */
