@@ -2,8 +2,9 @@
  * Tela do tesouro: baú animado + lista do conteúdo.
  * Desenhada em todos os clientes a partir do estado salvo nas configurações do mundo.
  */
-import { MODULE_ID, ROTULO_TESOURO, SIMBOLO, valorTotal } from "./gerador.js";
+import { MODULE_ID, ROTULO_TESOURO, SIMBOLO, valorDaEntrada, valorTotal } from "./gerador.js";
 import * as A from "./acoes.js";
+import { descricaoDetalhe } from "./prontos.js";
 
 const fmt = (n) => Number(n ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
@@ -130,7 +131,9 @@ const MOEDAS = [
   { chave: "tc", nome: "Cobre" }
 ];
 
-const valorEntrada = (e) => (e.categoria !== "escolha" && e.valor ? e.valor * (e.quantidade ?? 1) : 0);
+const valorEntrada = valorDaEntrada;
+const AVISO_MINIMO = "Há escolhas 2D pendentes: conta a opção mais barata de cada uma.";
+const temEscolha = (estado) => estado.entradas.some((e) => e.categoria === "escolha");
 const ehRiqueza = (e) => e.categoria === "riqueza";
 const valorMoedas = (m) => m.tc / 10 + m.tp + m.to * 10;
 
@@ -448,7 +451,9 @@ function contador(valor, primeira, prefixo = "") {
 
 function desenharResumo(estado, primeira) {
   const caixa = raiz.querySelector(".t20t-valor-total");
-  caixa.replaceChildren(el("span", "rotulo", "Valor estimado"), contador(valorTotal(estado), primeira, "T$ "));
+  const minimo = temEscolha(estado);
+  caixa.replaceChildren(el("span", "rotulo", minimo ? "Valor estimado mínimo" : "Valor estimado"), contador(valorTotal(estado), primeira, "T$ "));
+  caixa.title = minimo ? AVISO_MINIMO : "";
 }
 
 function desenharRiquezas(estado, primeira) {
@@ -492,7 +497,9 @@ function desenharItens(estado, primeira) {
   const secao = raiz.querySelector(".t20t-secao-itens");
   const itens = estado.entradas.filter((e) => !ehRiqueza(e));
   const total = itens.reduce((s, e) => s + valorEntrada(e), 0);
-  secao.querySelector(".t20t-secao-total").replaceChildren(contador(total, primeira, "T$ "));
+  const caixaTotal = secao.querySelector(".t20t-secao-total");
+  caixaTotal.replaceChildren(contador(total, primeira, temEscolha(estado) ? "mín. T$ " : "T$ "));
+  caixaTotal.title = temEscolha(estado) ? AVISO_MINIMO : "";
 
   const conteudo = secao.querySelector(".t20t-secao-conteudo");
   conteudo.replaceChildren();
@@ -539,7 +546,21 @@ function linhaEntrada(e, { acoes = true } = {}) {
   txt.append(nome);
   const sub = [A.esc(e.rotulo ?? ""), e.ref ? A.esc(e.ref) : ""].filter(Boolean).join(" · ");
   if (sub) txt.append(el("div", "t20t-item-rotulo", sub));
-  if (e.detalhes?.length) txt.append(el("div", "t20t-item-detalhes", e.detalhes.map((d) => `<span>${A.esc(d)}</span>`).join("")));
+  if (e.detalhes?.length) {
+    const chips = el("div", "t20t-item-detalhes");
+    for (const d of e.detalhes) {
+      const chip = el("span", null, A.esc(d));
+      const dica = descricaoDetalhe(e, d);
+      if (dica) {
+        chip.classList.add("com-dica");
+        chip.dataset.tooltipHtml = dica;
+        chip.dataset.tooltipClass = "t20t-dica";
+        chip.dataset.tooltipDirection = "UP";
+      }
+      chips.append(chip);
+    }
+    txt.append(chips);
+  }
 
   const dir = el("div", "t20t-item-valor");
   if (e.valor != null) dir.append(el("strong", null, `T$ ${fmt(e.valor * (e.quantidade ?? 1))}`));
@@ -617,6 +638,39 @@ function desenharPedidos(li, e, estado) {
   li.append(linha);
 }
 
+/** Votos dos jogadores numa opção do "2D" (visíveis para todos) e o botão "Votar nesta" (jogadores). */
+function desenharVotos(caixa, e, indice) {
+  const estado = A.estadoAtual();
+  const votos = A.votosDe(estado, e.id, indice);
+  const podeVotar = !game.user.isGM && !estado.distribuido;
+  if (!votos.length && !podeVotar && !game.user.isGM) return;
+  const meu = estado.votos?.[e.id]?.[game.user.id];
+  const votei = meu === indice;
+  const total = Object.keys(estado.votos?.[e.id] ?? {}).filter((id) => game.users.get(id)).length;
+  const lider = votos.length && votos.length === Math.max(...(e.opcoes ?? []).map((_, j) => A.votosDe(estado, e.id, j).length));
+  const linha = el("div", `t20t-item-pedidos t20t-votos${lider && total > votos.length ? " lider" : ""}`);
+  const nomes = el("div", "t20t-pedidos-nomes");
+  if (votos.length) {
+    nomes.append(el("span", "t20t-pedidos-rotulo", `<i class="fa-solid fa-check-to-slot"></i> ${votos.length} ${votos.length > 1 ? "votos" : "voto"}`));
+    for (const id of votos) {
+      const u = game.users.get(id);
+      const chip = el("span", "t20t-pedido", A.esc(id === game.user.id ? "Você" : u.name));
+      chip.style.setProperty("--cor-jogador", u.color?.css ?? String(u.color ?? "#e2bd72"));
+      nomes.append(chip);
+    }
+  } else nomes.append(el("span", "t20t-pedidos-rotulo vazio", "Nenhum voto"));
+  linha.append(nomes);
+  if (podeVotar) {
+    linha.append(
+      botao(votei ? "fa-xmark" : "fa-check-to-slot", votei ? "Retirar voto" : "Votar nesta", () => A.pedirVoto(e.id, votei ? null : indice), {
+        classe: votei ? "ativo" : "primario",
+        titulo: votei ? "Retira o seu voto" : meu != null ? "Muda o seu voto para esta opção" : "Vota para o grupo ficar com esta opção"
+      })
+    );
+  }
+  caixa.append(linha);
+}
+
 const CATEGORIA_ROTULO = {
   diverso: "Item diverso",
   equipamento: "Equipamento",
@@ -637,6 +691,7 @@ function linhaEscolha(e) {
     const lista = el("ol", "t20t-lista");
     lista.append(linhaEntrada(op, { acoes: false }));
     caixa.append(lista);
+    desenharVotos(caixa, e, i);
     if (game.user.isGM && !A.estadoAtual().distribuido) caixa.append(botao("fa-hand-pointer", "Escolher", () => A.escolher(e.id, i), { classe: "primario" }));
     grade.append(caixa);
   });

@@ -20,6 +20,8 @@ import {
   tabelas
 } from "./gerador.js";
 
+import { aplicarAprimoramentos, dadosDaPocao, uuidDaPocao } from "./prontos.js";
+
 const DialogV2 = () => foundry.applications.api.DialogV2;
 
 export const esc = (s) =>
@@ -81,11 +83,12 @@ export function receberSocket(msg) {
   processar(msg);
 }
 
-function processar({ acao, id, userId, entrada, quer, bloco }) {
+function processar({ acao, id, userId, entrada, quer, bloco, opcao }) {
   if (!id || estadoAtual()?.id !== id) return;
   if (acao === "abrir") return abrirBau(userId);
   if (acao === "pedido") return alternarPedido(entrada, userId, Boolean(quer));
   if (acao === "rerrolar") return rerrolarBloco(bloco, userId);
+  if (acao === "voto") return votarOpcao(entrada, userId, opcao);
 }
 
 /** O jogador sorteado clicou no baú. */
@@ -96,6 +99,9 @@ export const pedirRerrolagem = (bloco) => pedirAoMestre("rerrolar", { id: estado
 
 /** O jogador indica que quer (ou desiste de) um item. */
 export const pedirItem = (entrada, quer) => pedirAoMestre("pedido", { id: estadoAtual().id, entrada, quer });
+
+/** O jogador vota numa das opções de um "2D" (opcao null retira o voto). */
+export const pedirVoto = (entrada, opcao) => pedirAoMestre("voto", { id: estadoAtual().id, entrada, opcao });
 
 /* -------------------------------------------- */
 /*  Gerar                                       */
@@ -123,6 +129,7 @@ export async function gerarEMostrar({ nd, tipo }) {
     entradas: [],
     log: [],
     pedidos: {},
+    votos: {},
     distribuido: false
   };
   await salvar(estado);
@@ -146,7 +153,7 @@ export const abrirBau = (userId = game.user.id) =>
     if (!u || (!u.isGM && userId !== e.abridor)) return false;
     await carregarTabelas();
     const g = gerarTesouro({ nd: e.nd, tipo: e.tipo });
-    Object.assign(e, { fase: "aberto", abertoPor: u.name, moedas: g.moedas, entradas: g.entradas, blocos: g.blocos, log: g.log, pedidos: {}, rerrolagens: {} });
+    Object.assign(e, { fase: "aberto", abertoPor: u.name, moedas: g.moedas, entradas: g.entradas, blocos: g.blocos, log: g.log, pedidos: {}, votos: {}, rerrolagens: {} });
   });
 
 /** Sorteia outro jogador para abrir o baú (ex.: o sorteado saiu). */
@@ -205,7 +212,7 @@ export const rerrolarBloco = (blocoId, userId) =>
     // desfaz a rolagem antiga: as moedas que ela deu e as riquezas dela que viraram moeda
     tirarValor(e.moedas, emTC(antigo.moedas ?? {}) + Math.round((antigo.convertido ?? 0) * 10));
     const posicao = e.entradas.findIndex((x) => x.bloco === blocoId);
-    for (const x of e.entradas) if (x.bloco === blocoId) delete e.pedidos?.[x.id];
+    for (const x of e.entradas) if (x.bloco === blocoId) delete e.pedidos?.[x.id], delete e.votos?.[x.id];
     e.entradas = e.entradas.filter((x) => x.bloco !== blocoId);
 
     // rola de novo, no mesmo lugar
@@ -231,6 +238,25 @@ export const alternarPedido = (entradaId, userId, quer) =>
     e.pedidos[entradaId] = [...lista];
   });
 
+/** Registra o voto de um jogador numa opção do "2D" (um voto por jogador; null retira). */
+export const votarOpcao = (entradaId, userId, opcao) =>
+  alterar((e) => {
+    if (e.distribuido || e.fase === "fechado" || !game.users.get(userId)) return false;
+    const ent = e.entradas.find((x) => x.id === entradaId);
+    if (ent?.categoria !== "escolha") return false;
+    e.votos ??= {};
+    const votos = { ...(e.votos[entradaId] ?? {}) };
+    if (Number.isInteger(opcao) && ent.opcoes?.[opcao]) votos[userId] = opcao;
+    else delete votos[userId];
+    e.votos[entradaId] = votos;
+  });
+
+/** Jogadores (ativos ou não) que votaram numa opção de um "2D". */
+export const votosDe = (estado, entradaId, opcao) =>
+  Object.entries(estado.votos?.[entradaId] ?? {})
+    .filter(([id, i]) => i === opcao && game.users.get(id))
+    .map(([id]) => id);
+
 /** Jogadores (ativos ou não) que pediram um item. */
 export const pedidosDe = (estado, entradaId) => (estado.pedidos?.[entradaId] ?? []).filter((id) => game.users.get(id));
 
@@ -241,13 +267,14 @@ export const pedidosDe = (estado, entradaId) => (estado.pedidos?.[entradaId] ?? 
 /** Liga cada item ao documento do compêndio (ou do mundo) com o mesmo nome. */
 async function anexarUuids(estado) {
   const todas = (estado.entradas ?? []).flatMap((e) => (e.categoria === "escolha" ? e.opcoes ?? [] : [e]));
-  const pendentes = todas.filter((e) => e.categoria !== "riqueza" && e.uuidDe !== (e.base ?? e.nome));
+  // específicos sem preço também são revistos: tesouros já abertos antes de o preço vir do compêndio
+  const pendentes = todas.filter((e) => e.categoria !== "riqueza" && (e.uuidDe !== (e.base ?? e.nome) || (precoDaFicha(e) && e.valor == null)));
   if (!pendentes.length) return;
   const idx = await indice();
   for (const e of pendentes) {
     e.uuidDe = e.base ?? e.nome;
     const achado = idx.get(normalizar(e.uuidDe));
-    e.uuid = achado?.uuid ?? null;
+    e.uuid = e.categoria === "pocao" ? uuidDaPocao(e, idx) : achado?.uuid ?? null;
     definirValor(e, achado?.preco ?? null);
   }
 }
@@ -277,12 +304,18 @@ export function custoExtra(e) {
 /** Item mágico de armas/armaduras/esotéricos (com encantos), cujo preço é base + encantos. */
 const comEncantos = (e) => e.categoria === "magico" && e.subtipo !== "acessorio" && !e.especifico;
 
+/** Arma/armadura/esotérico mágico específico: as tabelas não trazem o preço, que vem da ficha. */
+const especificoSemPreco = (e) => e.categoria === "magico" && e.especifico && e.subtipo !== "acessorio";
+
+/** Itens cujo valor vem do preço da ficha no compêndio. */
+const precoDaFicha = (e) => ["equipamento", "superior"].includes(e.categoria) || comEncantos(e) || especificoSemPreco(e);
+
 /**
  * Equipamentos, itens superiores e mágicos não têm preço nas tabelas: o preço base vem da ficha do
  * item no compêndio. Superiores somam o custo das melhorias; mágicos, o dos encantos. Valor editado pelo mestre não é mexido.
  */
 function definirValor(e, preco) {
-  if (!["equipamento", "superior"].includes(e.categoria) && !comEncantos(e)) return;
+  if (!precoDaFicha(e)) return;
   if (e.editado && !e.valorAuto) return;
   e.precoBase = Number.isFinite(Number(preco)) && preco != null ? Number(preco) : null;
   const extra = custoExtra(e);
@@ -440,6 +473,7 @@ export const escolher = (id, indice) =>
     const escolhida = ent.opcoes[indice];
     escolhida.rolagens.unshift(...ent.rolagens, "Escolhido entre as opções do 2D");
     e.entradas[i] = escolhida;
+    delete e.votos?.[id];
   });
 
 export const venderRiqueza = (id) => alterar((e) => void converterRiquezas(e, id));
@@ -572,7 +606,7 @@ async function indice() {
     try {
       for (const e of await p.getIndex({ fields: ["system.preco"] })) {
         const k = normalizar(e.name);
-        if (!indiceItens.has(k)) indiceItens.set(k, { uuid: e.uuid ?? `Compendium.${p.collection}.${e._id}`, preco: e.system?.preco ?? null });
+        if (!indiceItens.has(k)) indiceItens.set(k, { uuid: e.uuid ?? `Compendium.${p.collection}.${e._id}`, preco: e.system?.preco ?? null, tipo: e.type });
       }
     } catch (err) {
       console.warn(`${MODULE_ID} | não foi possível ler o compêndio ${p.collection}`, err);
@@ -580,7 +614,7 @@ async function indice() {
   }
   for (const it of game.items) {
     const k = normalizar(it.name);
-    if (!indiceItens.has(k)) indiceItens.set(k, { uuid: it.uuid, preco: it.system?.preco ?? null });
+    if (!indiceItens.has(k)) indiceItens.set(k, { uuid: it.uuid, preco: it.system?.preco ?? null, tipo: it.type });
   }
   return indiceItens;
 }
@@ -591,10 +625,13 @@ function tipoValido(preferido) {
   return tipos.find((t) => t !== "base") ?? "base";
 }
 
+/** Avisos de itens que não puderam ser montados por completo (mostrados ao fim da distribuição). */
+const avisosItens = [];
+
 export const nomeCompleto = (ent) => (ent.detalhes?.length ? `${ent.nome} (${ent.detalhes.join(", ")})` : ent.nome);
 
-async function dadosDoItem(ent, estado) {
-  const nome = nomeCompleto(ent);
+async function dadosDoItem(ent, estado, ator = null) {
+  let nome = nomeCompleto(ent);
   const descricao = [
     `<p><strong>${esc(ent.rotulo ?? "")}</strong>${ent.ref ? ` — ${esc(ent.ref)}` : ""}</p>`,
     ent.detalhes?.length ? `<ul>${ent.detalhes.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "",
@@ -603,12 +640,41 @@ async function dadosDoItem(ent, estado) {
   ].join("");
 
   let dados = null;
+  // poção: a do compêndio do sistema (ou feita da magia), com efeito e rolagens
+  if (ent.categoria === "pocao") {
+    try {
+      dados = await dadosDaPocao(ent, await indice());
+    } catch (err) {
+      console.warn(`${MODULE_ID} | não foi possível montar a poção ${ent.nome}`, err);
+      dados = null;
+    }
+    if (dados) {
+      foundry.utils.setProperty(dados, `flags.${MODULE_ID}.tesouro`, estado.id);
+      return dados;
+    }
+  }
   if (ent.categoria !== "riqueza") {
     const uuid = (await indice()).get(normalizar(ent.base ?? ent.nome))?.uuid;
     const doc = uuid ? await fromUuid(uuid) : null;
     if (doc) {
       dados = doc.toObject();
       delete dados._id;
+      // melhorias, encantos e material especial com os efeitos de verdade
+      let precoPronto = false;
+      if (["superior", "magico"].includes(ent.categoria) && !ent.especifico && ent.subtipo !== "acessorio") {
+        dados._id = foundry.utils.randomID();
+        try {
+          const r = await aplicarAprimoramentos(dados, ent, ator);
+          if (r) dados = r.dados;
+          if (r?.precoPronto) precoPronto = true;
+          if (r?.nomes.length) {
+            nome = `${ent.nome} (${[...r.nomes, ...r.faltando].join(", ")})`;
+          }
+          if (r?.faltando.length) avisosItens.push(`${ent.nome}: aplique à mão ${r.faltando.join(", ")} (sem definição no módulo).`);
+        } catch (err) {
+          console.warn(`${MODULE_ID} | não foi possível aplicar melhorias/encantos em ${ent.nome}`, err);
+        }
+      }
       dados.name = nome;
       if (ent.detalhes?.length || ent.editado) {
         const antiga = foundry.utils.getProperty(dados, "system.description.value") ?? "";
@@ -616,7 +682,7 @@ async function dadosDoItem(ent, estado) {
       }
       if (ent.quantidade > 1) foundry.utils.setProperty(dados, "system.qtd", ent.quantidade);
       // item superior/mágico: o preço na ficha inclui as melhorias ou os encantos
-      if ((ent.categoria === "superior" || comEncantos(ent)) && ent.valor != null) foundry.utils.setProperty(dados, "system.preco", ent.valor);
+      if (!precoPronto && (ent.categoria === "superior" || comEncantos(ent)) && ent.valor != null) foundry.utils.setProperty(dados, "system.preco", ent.valor);
     }
   }
   if (!dados) {
@@ -918,8 +984,9 @@ async function executarDistribuicao(estado, { itens, divisao = {} }) {
     }
     if (r.itens.length) {
       const dados = [];
-      for (const ent of r.itens) dados.push(await dadosDoItem(ent, estado));
-      await ator.createEmbeddedDocuments("Item", dados);
+      for (const ent of r.itens) dados.push(await dadosDoItem(ent, estado, ator));
+      for (const d of dados) d._id ??= foundry.utils.randomID();
+      await ator.createEmbeddedDocuments("Item", dados, { keepId: true });
     }
   }
 
@@ -938,6 +1005,7 @@ async function executarDistribuicao(estado, { itens, divisao = {} }) {
       <p>ND ${esc(estado.nd)} · ${esc(ROTULO_TESOURO[estado.tipo])}</p><ul>${linhas || "<li>Nada foi entregue.</li>"}</ul></div>`
   });
 
+  avisos.push(...avisosItens.splice(0));
   for (const a of avisos) ui.notifications.warn(a, { permanent: true });
   await alterar((e) => void (e.distribuido = true));
   ui.notifications.info("Tesouro distribuído!");

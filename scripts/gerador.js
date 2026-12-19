@@ -72,7 +72,7 @@ const tipoEquipamento = (r) => (r <= 3 ? "arma" : r <= 5 ? "armadura" : "esoteri
 /** Passo 1 de "Mágico": 1-2 arma, 3 armadura, 4 esotérico, 5-6 acessório. */
 const tipoMagico = (r) => (r <= 2 ? "arma" : r === 3 ? "armadura" : r === 4 ? "esoterico" : "acessorio");
 
-const ehEscudo = (nome) => /^(escudo|broquel)/i.test(nome);
+export const ehEscudo = (nome) => /^(escudo|broquel)/i.test(nome);
 
 function novaEntrada(dados) {
   return { id: foundry.utils.randomID(), rolagens: [], detalhes: [], ...dados };
@@ -474,11 +474,17 @@ export function logDosBlocos(blocos) {
 /*  Conversões                                  */
 /* -------------------------------------------- */
 
+/** Valor em T$ de uma entrada; um "2D" ainda não resolvido vale a opção mais barata (mínimo garantido). */
+export function valorDaEntrada(e) {
+  if (e.categoria === "escolha") return e.opcoes?.length ? Math.min(...e.opcoes.map(valorDaEntrada)) : 0;
+  return e.valor ? e.valor * (e.quantidade ?? 1) : 0;
+}
+
 /** Valor total em T$ (moedas + riquezas + itens com preço conhecido). */
 export function valorTotal(estado) {
   const m = estado.moedas;
   let total = m.tc / 10 + m.tp + m.to * 10;
-  for (const e of estado.entradas) if (e.categoria !== "escolha" && e.valor) total += e.valor * (e.quantidade ?? 1);
+  for (const e of estado.entradas) total += valorDaEntrada(e);
   return total;
 }
 

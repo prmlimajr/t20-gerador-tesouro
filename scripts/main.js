@@ -1,4 +1,5 @@
 import { MODULE_ID, carregarTabelas, gerarTesouro, tabelas } from "./gerador.js";
+import { prepararCatalogo } from "./prontos.js";
 import * as A from "./acoes.js";
 import { elevarJanela, mostrarDeNovo, renderizar } from "./tela.js";
 
@@ -56,7 +57,7 @@ Hooks.once("init", () => {
 
 Hooks.once("ready", async () => {
   try {
-    await carregarTabelas();
+    await Promise.all([carregarTabelas(), prepararCatalogo()]);
   } catch (err) {
     console.error(err);
     ui.notifications.error("T20 Tesouro: não foi possível carregar as tabelas.");
@@ -110,9 +111,12 @@ Hooks.on("getSceneControlButtons", (controls) => {
 
 /* Janelas abertas com o tesouro na tela (ficha de item, diálogos) aparecem por cima dela. */
 /* Só janelas soltas: barra lateral, hotbar, HUD etc. também são aplicações e ficam como estão. */
-Hooks.on("renderApplication", (app) => {
-  if (app.popOut) elevarJanela(app.element?.[0] ?? app.element);
-});
+/* Fichas V1 (ItemSheet/ActorSheet) param a cadeia de hooks na "baseApplication" e não disparam renderApplication. */
+for (const hook of ["renderApplication", "renderItemSheet", "renderActorSheet"]) {
+  Hooks.on(hook, (app) => {
+    if (app.popOut) elevarJanela(app.element?.[0] ?? app.element);
+  });
+}
 Hooks.on("renderApplicationV2", (app, elemento) => {
   if (app.hasFrame) elevarJanela(elemento ?? app.element);
 });

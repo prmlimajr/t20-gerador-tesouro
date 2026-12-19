@@ -27,6 +27,11 @@
         "id": "t20-calcular-nd-encontro",
         "type": "module",
         "reason": "Sugere o ND do encontro (várias ameaças) ao gerar o tesouro."
+      },
+      {
+        "id": "t20-hayd-itens",
+        "type": "module",
+        "reason": "Com ele ativo, os itens superiores e mágicos do tesouro chegam com as automações e a aba Melhorias & Encantos dele."
       }
     ]
   },
