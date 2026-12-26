@@ -283,6 +283,9 @@
    ],
    "fonte": "T20 p.165",
    "beneficio": "+1 no multiplicador de crítico (não pode ser Precisa)",
+   "conflita": [
+    "precisa"
+   ],
    "efeitos": {
     "arma": [
      {
@@ -352,6 +355,9 @@
    ],
    "fonte": "T20 p.165",
    "beneficio": "+1 na margem de ameaça (não pode ser Maciça)",
+   "conflita": [
+    "macica"
+   ],
    "efeitos": {
     "arma": [
      {
@@ -1035,6 +1041,9 @@
    ],
    "fonte": "T20 p.164",
    "beneficio": "Permite aplicar 1 ponto de Destreza na Defesa (só armadura pesada; não pode ser Reforçada)",
+   "conflita": [
+    "reforcada"
+   ],
    "efeitos": {
     "armadura": [
      {
@@ -1206,6 +1215,9 @@
    ],
    "fonte": "T20 p.165",
    "beneficio": "+1 na Defesa e +1 na penalidade de armadura (não pode ser Delicada)",
+   "conflita": [
+    "delicada"
+   ],
    "efeitos": {
     "armadura": [
      {
@@ -1982,6 +1994,9 @@
    ],
    "fonte": "HA p.240",
    "beneficio": "Pode substituir o primeiro teste de Diplomacia (mudar atitude) da cena por outra perícia do item",
+   "conflita": [
+    "discreto"
+   ],
    "efeitos": {
     "arma": [
      {
@@ -2395,6 +2410,9 @@
    ],
    "fonte": "T20 p.164",
    "beneficio": "Ocupa −1 espaço (mínimo 1) e +5 em Ladinagem para ser ocultado",
+   "conflita": [
+    "brasonado"
+   ],
    "efeitos": {
     "arma": [
      {
@@ -8558,6 +8576,9 @@
    ],
    "fonte": "HA p.261",
    "beneficio": "Magia de efeito variável: escolha o valor médio em vez de rolar",
+   "conflita": [
+    "nimbico"
+   ],
    "efeitos": {
     "esoterico": [
      {
@@ -8629,6 +8650,9 @@
    ],
    "fonte": "HA p.261",
    "beneficio": "Magia variável: rola novamente dados (perde 1 PM por par obtido)",
+   "conflita": [
+    "khalmyrita"
+   ],
    "efeitos": {
     "esoterico": [
      {
@@ -8661,6 +8685,9 @@
    "beneficio": "2 PM: desintegra criatura reduzida a 0 PV pela magia",
    "prereqs": [
     "*"
+   ],
+   "conflita": [
+    "contido"
    ],
    "efeitos": {
     "esoterico": [

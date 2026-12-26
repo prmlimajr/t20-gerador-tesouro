@@ -3,7 +3,8 @@
  * efeitos ativos já montados (formato do Tormenta20 1.5; o módulo converte para o 1.6 na hora).
  *
  * Ferramenta de desenvolvimento: roda uma vez, fora do Foundry, e o JSON gerado vai junto com o
- * módulo. O gerador de tesouros NÃO depende do t20-hayd-itens para funcionar.
+ * módulo. O módulo NÃO depende do t20-hayd-itens para funcionar. Serve a qualquer módulo que tenha
+ * uma cópia desta ferramenta em tools/: o id do módulo vem do module.json dele.
  *
  * As definições são adaptadas do catálogo de "T20 Hayd — Itens Superiores e Mágicos"
  * (https://github.com/ahahayd/t20-hayd-itens), licença MIT, © 2026 Hayd.
@@ -26,6 +27,9 @@ globalThis.game = { release: { generation: 13 }, modules: { get: () => null }, s
 globalThis.CONFIG = { T20: { pericias: {} } };
 globalThis.foundry = { utils: { deepClone: (x) => structuredClone(x) } };
 
+/** Módulo dono desta cópia da ferramenta (marca os efeitos gerados). */
+const MODULO = JSON.parse(fs.readFileSync(new URL("../module.json", import.meta.url), "utf8")).id;
+
 const cat = await import(pathToFileURL(path.join(origem, "scripts/catalogo.mjs")).href);
 const manifesto = JSON.parse(fs.readFileSync(path.join(origem, "module.json"), "utf8"));
 
@@ -46,7 +50,7 @@ function limpar(ef, key) {
   delete e.origin;
   delete e.flags?.["t20-hayd-itens"];
   if (e.flags?.tormenta20) delete e.flags.tormenta20.upgrade;
-  e.flags = { ...(e.flags ?? {}), "t20-gerador-tesouro": { aprimoramento: key } };
+  e.flags = { ...(e.flags ?? {}), [MODULO]: { aprimoramento: key } };
   return e;
 }
 
@@ -59,7 +63,7 @@ function descritivo(def, key, tipo, beneficio) {
     changes: [],
     disabled: false,
     transfer: false,
-    flags: { tormenta20: { onuse: false }, "t20-gerador-tesouro": { aprimoramento: key, descritivo: true } }
+    flags: { tormenta20: { onuse: false }, [MODULO]: { aprimoramento: key, descritivo: true } }
   };
 }
 
@@ -98,6 +102,7 @@ for (const [tipo, lista] of listas) {
       ...(def.prereqs?.length ? { prereqs: def.prereqs } : {}),
       ...(def.prereqAlternativo ? { prereqAlternativo: true } : {}),
       ...(def.substitui?.length ? { substitui: def.substitui } : {}),
+      ...(def.conflita?.length ? { conflita: def.conflita } : {}),
       efeitos
     };
   }
